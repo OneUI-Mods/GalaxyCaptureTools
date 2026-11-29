@@ -9,6 +9,9 @@ object Android17Hooks {
     const val BUILD: String = "CP2A.260605.016.S948QOPU1BZI9"
     const val RECORDER_VERSION: Long = 624429000L
     const val CANDIDATE_FIRMWARE: String = "S948QOPU1BZI9"
+    const val BZJC_BUILD: String = "CP2A.260605.016.S948QOPU1BZJC"
+
+    fun matchesBuild(display: String?): Boolean = display == BUILD || display == BZJC_BUILD
 
     @JvmStatic
     fun supports(
@@ -24,6 +27,6 @@ object Android17Hooks {
             "samsung".equals(manufacturer, ignoreCase = true) &&
             "SM-S948Q" == model &&
             "m3q" == device &&
-            Android17Hooks.BUILD == display
+            matchesBuild(display)
     }
 }

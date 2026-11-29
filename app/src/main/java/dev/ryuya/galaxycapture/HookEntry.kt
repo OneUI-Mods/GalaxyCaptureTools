@@ -2,6 +2,7 @@ package dev.ryuya.galaxycapture
 
 import android.app.Application
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
@@ -298,7 +299,8 @@ class HookEntry : XposedModule() {
     }
 
     private fun loadPackage(packageName: String, classLoader: ClassLoader?, systemServer: Boolean) {
-        if (!HookCompatibility.isCurrentSupported()) return
+        val reviewed = HookCompatibility.isCurrentSupported()
+        if (!reviewed && (systemServer || Build.VERSION.SDK_INT != 37 || Build.MODEL != "SM-S948Q")) return
         try {
             if (systemServer) {
                 val loader = requireNotNull(classLoader)
@@ -363,7 +365,12 @@ class HookEntry : XposedModule() {
             if (classLoader != null) installScreenshotWorker(hostContext, classLoader)
             return
         }
-        DexSymbols.whenPrepared(hostContext) {
+        val reviewed = HookCompatibility.isCurrentSupported()
+        DexSymbols.whenPrepared(hostContext, requireProof = !reviewed) {
+            if (!reviewed && !DexSymbols.provenTarget(classLoader)) {
+                Hooks.log("GalaxyCapture host contract unavailable: ${hostContext.packageName}")
+                return@whenPrepared
+            }
             val process = Application.getProcessName()
             val canUpdateRecorder = process == SamsungRecorderOwners.PROCESS && recorderOwners != null
             val canUpdateScreenshot = process != SamsungRecorderOwners.PROCESS &&

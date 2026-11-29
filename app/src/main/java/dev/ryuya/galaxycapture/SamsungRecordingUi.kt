@@ -459,7 +459,13 @@ object SamsungRecordingUi {
             val frame = FrameLayout(themed!!)
             frame.addView(content, android.widget.FrameLayout.LayoutParams(-1, height))
             Reflect.setObjectField(params!!, "o", frame)
-            val picker: Dialog? = Reflect.callMethod(builder!!, binding!!.createMethod!!) as Dialog?
+            // Recorder releases can rename the factory while keeping the stock dialog type.
+            val factory = builder.javaClass.declaredMethods.singleOrNull {
+                it.parameterCount == 0 && parent.javaClass.isAssignableFrom(it.returnType)
+            }
+            val picker =
+                if (factory != null) factory.invoke(builder) as Dialog
+                else Reflect.callMethod(builder, binding.createMethod!!) as? Dialog
             s.picker = picker
             val window = picker!!.getWindow()
             window!!.setType(parent.getWindow()!!.getAttributes().type)

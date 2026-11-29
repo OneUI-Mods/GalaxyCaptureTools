@@ -148,7 +148,7 @@ internal class SystemScreenshotStandby private constructor(private val runtime: 
         private val SCREENSHOT_SERVICE = ComponentName(SYSTEM_UI, "$SYSTEM_UI.screenshot.TakeScreenshotService")
 
         fun isDedicatedScreenshotProcess(): Boolean =
-            Build.VERSION.SDK_INT == 37 && Build.DISPLAY.endsWith("S948QOPU1BZI9") &&
+            Build.VERSION.SDK_INT == 37 && Build.MODEL == "SM-S948Q" &&
                 Application.getProcessName() == SCREENSHOT_PROCESS
 
         fun install(runtime: HookRuntime) {

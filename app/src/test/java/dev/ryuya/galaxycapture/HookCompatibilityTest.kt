@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 open class HookCompatibilityTest {
+    @org.junit.Test
+    fun android17BuildsRemainIndependentFromAndroid16() {
+        val bzi9 = Android17Hooks.BUILD
+        val bzjc = Android17Hooks.BZJC_BUILD
+        for (display in listOf(bzi9, bzjc)) {
+            org.junit.Assert.assertTrue(HookCompatibility.supports(37, "samsung", "SM-S948Q", "m3q", display))
+            org.junit.Assert.assertFalse(HookCompatibility.supports(36, "samsung", "SM-S948Q", "m3q", display))
+        }
+    }
+
     @Test
     open fun knownAndroid16StillUsesItsOriginalProfile() {
         assertEquals(HookCompatibility.Platform.ANDROID_16, HookCompatibility.platform(36))
