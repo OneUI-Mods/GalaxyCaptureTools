@@ -32,7 +32,9 @@ internal class SystemScreenshotStandby private constructor(private val runtime: 
             "setProcessImportant", IBinder::class.java, Int::class.javaPrimitiveType,
             Boolean::class.javaPrimitiveType, String::class.java,
         )
+        check(method.returnType == Void.TYPE)
         val service = checkNotNull(Reflect.callStaticMethod(ActivityManager::class.java, "getService"))
+        check(manager.isInstance(service))
         method to service
     }
 
@@ -148,7 +150,7 @@ internal class SystemScreenshotStandby private constructor(private val runtime: 
         private val SCREENSHOT_SERVICE = ComponentName(SYSTEM_UI, "$SYSTEM_UI.screenshot.TakeScreenshotService")
 
         fun isDedicatedScreenshotProcess(): Boolean =
-            Build.VERSION.SDK_INT == 37 && Build.MODEL == "SM-S948Q" &&
+            Build.VERSION.SDK_INT == 37 && Build.MANUFACTURER.equals("samsung", ignoreCase = true) &&
                 Application.getProcessName() == SCREENSHOT_PROCESS
 
         fun install(runtime: HookRuntime) {

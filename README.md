@@ -32,7 +32,7 @@ Android標準とSamsungの画面録画・スクリーンショットを拡張す
 
 ## 対応環境
 
-Galaxy S26 Ultra（SM-S948Q）のAndroid 17 / One UI 9（BZI9）が対象です。対応するroot環境とlibxposed API 102対応Vectorが必要です。Samsungキャプチャやシステムの対応版は[互換性情報](docs/compatibility/android17.md)を参照してください。
+Android 17 / One UI 9のGalaxyでは、SystemUIとSamsungキャプチャで必要なクラス・メソッド・フィールドが一致すると対応するフックを適用します。システムフレームワークに依存する機能は確認済みのビルドで動作します。対応するroot環境とlibxposed API 102対応Vectorが必要です。Samsungキャプチャやシステムの対応版は[互換性情報](docs/compatibility/android17.md)を参照してください。
 
 ## 導入・使い方
 

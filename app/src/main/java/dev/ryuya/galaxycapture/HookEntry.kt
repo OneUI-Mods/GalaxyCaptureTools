@@ -300,7 +300,8 @@ class HookEntry : XposedModule() {
 
     private fun loadPackage(packageName: String, classLoader: ClassLoader?, systemServer: Boolean) {
         val reviewed = HookCompatibility.isCurrentSupported()
-        if (!reviewed && (systemServer || Build.VERSION.SDK_INT != 37 || Build.MODEL != "SM-S948Q")) return
+        if (!reviewed && (systemServer || Build.VERSION.SDK_INT != 37 ||
+                !Build.MANUFACTURER.equals("samsung", ignoreCase = true))) return
         try {
             if (systemServer) {
                 val loader = requireNotNull(classLoader)

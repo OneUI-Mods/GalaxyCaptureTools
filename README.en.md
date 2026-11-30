@@ -32,7 +32,7 @@ Hook initialization that needs settings or cached discovery results waits for th
 
 ## Requirements
 
-Targets Galaxy S26 Ultra (SM-S948Q) on Android 17 / One UI 9 (BZI9). A supported root environment and Vector with libxposed API 102 are required. See [compatibility information (Japanese)](docs/compatibility/android17.md) for supported Samsung Capture and system versions.
+On Galaxy devices running Android 17 / One UI 9, the SystemUI and Samsung Capture hooks require matching classes, method signatures and field types. Framework-dependent features require a reviewed firmware build. A supported root environment and Vector with libxposed API 102 are required. See [compatibility information (Japanese)](docs/compatibility/android17.md) for supported Samsung Capture and system versions.
 
 ## Installation and use
 
