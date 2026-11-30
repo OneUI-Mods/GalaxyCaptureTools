@@ -5,12 +5,29 @@ import dev.ryuya.galaxycapture.hook.Hooks
 import java.lang.Boolean as JavaBoolean
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.lang.reflect.Proxy
 import kotlin.jvm.JvmStatic
 import kotlin.math.log
 
 /* Host callback method names may be obfuscated; Object methods are the only name dispatch. */
 object HostCallbacks {
+    internal fun findSetter(
+        owner: Class<*>,
+        name: String,
+        callbackReturn: Class<*>,
+        vararg callbackParameters: Class<*>,
+    ): Method? = owner.methods.singleOrNull { setter ->
+        setter.name == name && !Modifier.isStatic(setter.modifiers) &&
+            setter.returnType == Void.TYPE && setter.parameterTypes.singleOrNull()?.let { callback ->
+                callback.isInterface && callback.classLoader === owner.classLoader &&
+                    callback.methods.filter { Modifier.isAbstract(it.modifiers) }.singleOrNull()?.let {
+                        it.returnType == callbackReturn &&
+                            it.parameterTypes.contentEquals(callbackParameters)
+                    } == true
+            } == true
+    }
+
     @JvmStatic
     fun create(loader: ClassLoader?, type: Class<*>?, handler: InvocationHandler): Any? {
         return Proxy.newProxyInstance(

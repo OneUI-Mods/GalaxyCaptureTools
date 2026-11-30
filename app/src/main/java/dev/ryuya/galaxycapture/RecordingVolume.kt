@@ -115,7 +115,6 @@ object RecordingVolume {
                 }
             },
         )
-        SamsungSettingsUi.install(rt, loader!!)
     }
 
     @JvmStatic

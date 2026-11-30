@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -20,6 +21,7 @@ import dev.ryuya.galaxycapture.hook.Hooks
 import dev.ryuya.galaxycapture.hook.Reflect
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.util.HashMap
 import java.util.LinkedHashMap
 import kotlin.jvm.JvmField
@@ -33,12 +35,20 @@ object SamsungSettingsUi {
     private val ACTIVITY_STATE: String = SamsungSettingsUi.STATE + ".activity"
 
     @JvmStatic
-    fun install(rt: HookRuntime?, loader: ClassLoader) {
-        val fragment =
-            Reflect.findClass("com.samsung.android.app.settings.SettingsFragment", loader)
-        Hooks.hookAllMethods(
-            Reflect.findClass("androidx.preference.Preference", loader),
-            "onBindViewHolder",
+    fun install(loader: ClassLoader) {
+        val fragment = Reflect.findClass("com.samsung.android.app.settings.SettingsFragment", loader)
+        val preference = Reflect.findClass("androidx.preference.Preference", loader)
+        val holder = Reflect.findClass("androidx.preference.PreferenceViewHolder", loader)
+        val activity = Reflect.findClass("com.samsung.android.app.settings.SettingsActivity", loader)
+        val bind = instanceMethod(preference, "onBindViewHolder", Void.TYPE, holder)
+        val navigate = instanceMethod(activity, "onOptionsItemSelected", Boolean::class.javaPrimitiveType!!, MenuItem::class.java)
+        val create = instanceMethod(fragment, "onCreate", Void.TYPE, Bundle::class.java)
+        val configuration = instanceMethod(fragment, "onConfigurationChanged", Void.TYPE, Configuration::class.java)
+        val resume = instanceMethod(fragment, "onResume", Void.TYPE)
+        val pause = instanceMethod(fragment, "onPause", Void.TYPE)
+        val destroy = instanceMethod(fragment, "onDestroy", Void.TYPE)
+        Hooks.hook(
+            bind,
             object : HookCallback() {
                 override fun afterHookedMethod(p: MethodHookParam) {
                     val state: SamsungSettingsUi.State? =
@@ -48,11 +58,8 @@ object SamsungSettingsUi {
                 }
             },
         )
-        val activity =
-            Reflect.findClass("com.samsung.android.app.settings.SettingsActivity", loader)
-        Hooks.hookAllMethods(
-            activity,
-            "onOptionsItemSelected",
+        Hooks.hook(
+            navigate,
             object : HookCallback() {
                 override fun beforeHookedMethod(p: MethodHookParam) {
                     val state: SamsungSettingsUi.State? =
@@ -71,9 +78,8 @@ object SamsungSettingsUi {
                 }
             },
         )
-        Hooks.hookAllMethods(
-            fragment,
-            "onCreate",
+        Hooks.hook(
+            create,
             object : HookCallback() {
                 override fun afterHookedMethod(p: MethodHookParam) {
                     if (p.hasThrowable()) return
@@ -91,9 +97,8 @@ object SamsungSettingsUi {
                 }
             },
         )
-        Hooks.hookAllMethods(
-            fragment,
-            "onConfigurationChanged",
+        Hooks.hook(
+            configuration,
             object : HookCallback() {
                 override fun afterHookedMethod(p: MethodHookParam) {
                     val state: SamsungSettingsUi.State? =
@@ -108,9 +113,8 @@ object SamsungSettingsUi {
                 }
             },
         )
-        Hooks.hookAllMethods(
-            fragment,
-            "onResume",
+        Hooks.hook(
+            resume,
             object : HookCallback() {
                 override fun afterHookedMethod(p: MethodHookParam) {
                     val state: SamsungSettingsUi.State? =
@@ -120,9 +124,8 @@ object SamsungSettingsUi {
                 }
             },
         )
-        Hooks.hookAllMethods(
-            fragment,
-            "onPause",
+        Hooks.hook(
+            pause,
             object : HookCallback() {
                 override fun beforeHookedMethod(p: MethodHookParam) {
                     val state: SamsungSettingsUi.State? =
@@ -132,9 +135,8 @@ object SamsungSettingsUi {
                 }
             },
         )
-        Hooks.hookAllMethods(
-            fragment,
-            "onDestroy",
+        Hooks.hook(
+            destroy,
             object : HookCallback() {
                 override fun beforeHookedMethod(p: MethodHookParam) {
                     val state: SamsungSettingsUi.State? =
@@ -149,7 +151,32 @@ object SamsungSettingsUi {
         )
     }
 
+    private fun instanceMethod(
+        owner: Class<*>,
+        name: String,
+        returnType: Class<*>,
+        vararg parameters: Class<*>,
+    ): Method = owner.getDeclaredMethod(name, *parameters).also {
+        check(!Modifier.isStatic(it.modifiers) && it.returnType == returnType) {
+            "Unsupported Samsung settings method: ${owner.name}.$name"
+        }
+    }
+
     private class State(loader: ClassLoader, fragment: Any) {
+        private val preference = Reflect.findClass("androidx.preference.Preference", loader)
+        private val clickSetter = checkNotNull(HostCallbacks.findSetter(
+            preference, "setOnPreferenceClickListener", Boolean::class.javaPrimitiveType!!, preference,
+        ))
+        private val changeSetter = checkNotNull(HostCallbacks.findSetter(
+            preference, "setOnPreferenceChangeListener", Boolean::class.javaPrimitiveType!!,
+            preference, Any::class.java,
+        ))
+        private val nativeSwitchSetter = runCatching {
+            val bar = Reflect.findClass("androidx.appcompat.widget.SeslSwitchBar", loader)
+            val widget = Reflect.findClass("androidx.appcompat.widget.SwitchCompat", loader)
+            HostCallbacks.findSetter(bar, "c", Void.TYPE, widget, Boolean::class.javaPrimitiveType!!)
+        }.getOrNull()
+        private val masterPreferences = mutableListOf<Any>()
         @JvmField val loader: ClassLoader
         @JvmField val fragment: Any
         @JvmField val host: Context
@@ -198,7 +225,6 @@ object SamsungSettingsUi {
                 "setOrder",
                 (Reflect.callMethod(last, "getOrder") as Number).toInt() + 1,
             )
-            Reflect.callMethod(Reflect.callMethod(fragment, "getPreferenceScreen")!!, "f", group)
             val entry = make("Preference", "entry", R.string.custom_settings_entry)
             Reflect.callMethod(
                 entry!!,
@@ -206,7 +232,8 @@ object SamsungSettingsUi {
                 strings.getText(R.string.custom_settings_summary),
             )
             click(entry, Runnable { this.open() })
-            Reflect.callMethod(group!!, "f", entry)
+            Reflect.callMethod(group, "f", entry)
+            Reflect.callMethod(Reflect.callMethod(fragment, "getPreferenceScreen")!!, "f", group)
         }
 
         fun make(type: String?, key: String?, title: Int): Any? {
@@ -226,41 +253,50 @@ object SamsungSettingsUi {
             val screen = make("PreferenceScreen", "screen." + name, R.string.custom_settings_entry)
             Reflect.callMethod(screen!!, "onAttachedToHierarchy", manager)
             screens.put(name, screen)
-            val master = make("Preference", "master." + name, R.string.enabled)
-            Reflect.callMethod(
-                master!!,
-                "setLayoutResource",
-                resource("layout", "settings_navigation_height_empty_preference"),
-            )
-            Reflect.callMethod(master!!, "setSelectable", false)
-            Reflect.setAdditionalInstanceField(master, SamsungSettingsUi.STATE, this)
-            Reflect.callMethod(screen!!, "f", master)
+            val nativeRow = nativeSwitchSetter != null
+            val master = checkNotNull(make(
+                if (nativeRow) "Preference" else "SwitchPreferenceCompat",
+                "master." + name,
+                R.string.enabled,
+            ))
+            if (nativeRow) {
+                Reflect.callMethod(
+                    master, "setLayoutResource",
+                    resource("layout", "settings_navigation_height_empty_preference"),
+                )
+                Reflect.callMethod(master, "setSelectable", false)
+                Reflect.setAdditionalInstanceField(master, SamsungSettingsUi.STATE, this)
+            } else {
+                changeSetter.invoke(master, callback(changeSetter) { _, _, args ->
+                    saveEnabled(args[1] as Boolean)
+                })
+                masterPreferences.add(master)
+            }
+            Reflect.callMethod(screen, "f", master)
             val group = make("PreferenceCategory", "group." + name, R.string.custom_settings_entry)
             Reflect.callMethod(group!!, "setTitle", "")
             Reflect.callMethod(screen!!, "f", group)
             return group
         }
 
+        private fun callback(setter: Method, handler: InvocationHandler): Any? =
+            HostCallbacks.create(loader, setter.parameterTypes.single(), handler)
+
         fun click(pref: Any?, action: Runnable) {
-            val callback =
-                Reflect.findClass(
-                    "androidx.preference.Preference\$OnPreferenceClickListener",
-                    loader,
-                )
-            val listener =
-                HostCallbacks.create(
-                    loader,
-                    callback,
-                    InvocationHandler { proxy: Any?, method: Method?, args: Array<Any?>? ->
-                        action.run()
-                        true
-                    },
-                )
-            Reflect.callMethod(pref!!, "setOnPreferenceClickListener", listener)
+            clickSetter.invoke(pref, callback(clickSetter) { _, _, _ ->
+                action.run()
+                true
+            })
+        }
+
+        private fun saveEnabled(enabled: Boolean): Boolean {
+            val update = Bundle().apply { putBoolean("enabled", enabled) }
+            return save(update)
         }
 
         fun buildPages() {
             manager = Reflect.callMethod(fragment, "getPreferenceManager")
+            masterPreferences.clear()
             val home = screen("home")
             val groups =
                 arrayOf<Array<String?>?>(
@@ -315,26 +351,15 @@ object SamsungSettingsUi {
                 )
             val toggles = HashMap<String?, CaptureSettings.Toggle?>()
             for (toggle in CaptureSettings.all()) toggles.put(toggle!!.key, toggle)
-            val listener =
-                Reflect.findClass(
-                    "androidx.preference.Preference\$OnPreferenceChangeListener",
-                    loader,
-                )
-            val callback =
-                HostCallbacks.create(
-                    loader,
-                    listener,
-                    InvocationHandler { proxy: Any?, method: Method?, args: Array<Any?>? ->
-                        val key =
-                            (Reflect.callMethod(args!![0]!!, "getKey") as String).substring(
-                                SamsungSettingsUi.KEY.length,
-                            )
-                        val update = Bundle()
-                        if (args!![1] is Boolean) update.putBoolean(key, args[1] as Boolean)
-                        else update.putInt(key, AudioLevels.clamp(args!![1] as Int))
-                        save(update)
-                    },
-                )
+            val callback = callback(changeSetter) { _, _, args ->
+                val key = (Reflect.callMethod(args[0]!!, "getKey") as String)
+                    .substring(SamsungSettingsUi.KEY.length)
+                val update = Bundle()
+                val value = args[1]
+                if (value is Boolean) update.putBoolean(key, value)
+                else update.putInt(key, AudioLevels.clamp(value as Int))
+                save(update)
+            }
             for (n in groups.indices) {
                 val group: Array<String?>? = groups[n]
                 val page: String? = group!![0]
@@ -357,7 +382,7 @@ object SamsungSettingsUi {
                         else make("SwitchPreferenceCompat", key, toggle.title)
                     if (toggle != null)
                         Reflect.callMethod(pref!!, "setSummary", strings.getText(toggle.detail))
-                    Reflect.callMethod(pref!!, "setOnPreferenceChangeListener", callback)
+                    changeSetter.invoke(pref, callback)
                     preferences.put(key, pref)
                     Reflect.callMethod(screen!!, "f", pref)
                 }
@@ -402,34 +427,17 @@ object SamsungSettingsUi {
                         (host as Activity)
                             .getLayoutInflater()
                             .inflate(resource("layout", "settings_sub_layout"), null)
-                    switchBar = nativeSubPage.findViewById<View?>(resource("id", "switch_bar"))
-                    checkNotNull(switchBar) { "Samsung switch bar unavailable" }
-                    switchRow = switchBar!!.getParent() as View?
-                    (switchRow!!.getParent() as ViewGroup).removeView(switchRow)
-                    Reflect.callMethod(
-                        switchBar!!,
-                        "setSessionDescription",
-                        strings.getString(R.string.enabled),
-                    )
-                    val listener =
-                        Reflect.findClass(
-                            "androidx.appcompat.widget.SeslSwitchBar\$OnSwitchChangeListener",
-                            loader,
-                        )
-                    Reflect.callMethod(
-                        switchBar!!,
-                        "c",
-                        HostCallbacks.create(
-                            loader,
-                            listener,
-                            InvocationHandler { proxy: Any?, method: Method?, args: Array<Any?>? ->
-                                val update = Bundle()
-                                update.putBoolean("enabled", args!![1] as Boolean)
-                                if (!save(update)) refresh()
-                                null
-                            },
-                        ),
-                    )
+                    val bar = checkNotNull(nativeSubPage.findViewById<View>(resource("id", "switch_bar")))
+                    val row = bar.parent as View
+                    val setter = checkNotNull(nativeSwitchSetter)
+                    Reflect.callMethod(bar, "setSessionDescription", strings.getString(R.string.enabled))
+                    setter.invoke(bar, callback(setter) { _, _, args ->
+                        if (!saveEnabled(args[1] as Boolean)) refresh()
+                        null
+                    })
+                    (row.parent as ViewGroup).removeView(row)
+                    switchBar = bar
+                    switchRow = row
                 }
                 val item: ViewGroup? = Reflect.getObjectField(holder!!, "itemView") as ViewGroup?
                 if (switchRow!!.getParent() !== item) {
@@ -506,6 +514,7 @@ object SamsungSettingsUi {
             }
             switchBar = null
             switchRow = null
+            masterPreferences.clear()
             list = null
         }
 
@@ -519,6 +528,7 @@ object SamsungSettingsUi {
             // The fragment view is already destroyed here: never schedule a new preference bind.
             switchBar = null
             switchRow = null
+            masterPreferences.clear()
             list = null
         }
 
@@ -539,6 +549,7 @@ object SamsungSettingsUi {
                 val b = host.getContentResolver().call(ConfigProvider.URI!!, "config", null, null)
                 if (b == null) return
                 master = b.getBoolean("enabled", false)
+                for (pref in masterPreferences) Reflect.callMethod(pref, "setChecked", master)
                 if (switchBar != null) Reflect.callMethod(switchBar!!, "setCheckedInternal", master)
                 for (toggle in CaptureSettings.all()) {
                     val pref = preferences.get(toggle!!.key)

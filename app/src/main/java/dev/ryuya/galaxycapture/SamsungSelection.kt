@@ -58,6 +58,11 @@ object SamsungSelection {
 
     @JvmStatic
     fun installRecorder(rt: HookRuntime, loader: ClassLoader?): Boolean {
+        if (loader != null) {
+            runCatching { SamsungSettingsUi.install(loader) }.onFailure {
+                Hooks.log("GalaxyCapture settings hooks unavailable: ${it.javaClass.simpleName}")
+            }
+        }
         val toolbarControl = GameScreenshotToolbar.install(rt, loader)
         val analysisControl = ScreenshotToolbarAnalysis.install(rt, loader)
         CaptureControls.install(rt, loader)
