@@ -1,5 +1,6 @@
 package dev.ryuya.galaxycapture.compat
 
+import dev.ryuya.galaxycapture.Android17Hooks
 import java.io.File
 import java.lang.reflect.Modifier
 import java.security.MessageDigest
@@ -231,8 +232,64 @@ object DexKitEngine {
                     output[key] = candidates.singleOrNull()?.name
                 }
             }
+            if (
+                !exact &&
+                profile.getInt("sdk") == 37 &&
+                profile.getString("package") == "com.samsung.android.app.smartcapture"
+            ) {
+                recoverPickerBindings(bridge, output)
+            }
             output
         }
+    }
+
+    private fun recoverPickerBindings(bridge: DexKitBridge, output: MutableMap<String, String?>) {
+        // The host's own popup constructs this builder and calls its factory. Other methods
+        // on the obfuscated builder may belong to entirely unrelated AndroidX components.
+        val controller = bridge.getClassData(
+            "com.samsung.android.app.smartcapture.screenrecorder.ScreenRecorderController"
+        ) ?: return
+        val popup = controller.methods.singleOrNull {
+            it.name == "showSoundSettingSuggestionPopup" && it.paramTypeNames.isEmpty() &&
+                it.returnTypeName == "void" && !Modifier.isStatic(it.modifiers)
+        } ?: return
+        val calls = popup.invokes.distinctBy { it.descriptor }
+        val factory = calls.singleOrNull {
+            it.paramTypeNames.isEmpty() &&
+                it.returnTypeName == "androidx.appcompat.app.AlertDialog" &&
+                Modifier.isPublic(it.modifiers) && !Modifier.isStatic(it.modifiers)
+        } ?: return
+        val owner = factory.declaredClassName
+        val constructor = calls.singleOrNull {
+            it.declaredClassName == owner && it.name == "<init>" &&
+                it.paramTypeNames == listOf("android.content.Context", "int") &&
+                it.returnTypeName == "void" && Modifier.isPublic(it.modifiers)
+        } ?: return
+        val writes = constructor.usingFields.filter { it.usingType.isWrite() }
+            .map { it.field.descriptor }.toSet()
+        val popupReads = popup.usingFields.filter { it.usingType.isRead() }
+            .map { it.field.descriptor }.toSet()
+        val storage =
+            factory.usingFields.filter { it.usingType.isRead() }.map { it.field }
+                .distinctBy { it.descriptor }.singleOrNull {
+                    it.declaredClassName == owner && it.typeName == "java.lang.Object" &&
+                        !Modifier.isStatic(it.modifiers) &&
+                        it.descriptor in writes && it.descriptor in popupReads
+                } ?: return
+
+        val reviewedBuilder = Android17Hooks.DIALOG_BUILDER
+        val classKey = "C:$reviewedBuilder"
+        val proven = mapOf(
+            classKey to owner,
+            "M:$reviewedBuilder#${Android17Hooks.DIALOG_CREATE}()" to factory.name,
+            "F:$reviewedBuilder#b" to storage.name,
+        )
+        if (
+            proven.keys.any { it !in output } ||
+                proven.any { (key, value) -> output[key]?.let { it != value } == true } ||
+                output.any { (key, value) -> key.startsWith("C:") && key != classKey && value == owner }
+        ) return
+        output.putAll(proven)
     }
 
     private fun matchesNamedClass(seed: JSONObject, candidate: ClassData?): Boolean {

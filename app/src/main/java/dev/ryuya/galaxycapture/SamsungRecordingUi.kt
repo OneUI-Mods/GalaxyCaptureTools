@@ -365,30 +365,21 @@ object SamsungRecordingUi {
                         "style",
                         "com.samsung.android.app.smartcapture",
                     )
-            val binding = HookCompatibility.samsungDialog(Build.VERSION.SDK_INT)
-            val builder =
-                Reflect.newInstance(
-                    Reflect.findClass(
-                        binding!!.builderClass!!,
-                        s.controller.javaClass.getClassLoader(),
-                    ),
-                    s.context,
-                    theme,
-                )
-            val params = Reflect.getObjectField(builder!!, "b")
-            val themed: Context? = Reflect.getObjectField(params!!, "a") as Context?
-            Reflect.setObjectField(
-                params!!,
-                "d",
-                s.strings.getString(if (mode == 3) R.string.choose_window else R.string.choose_app),
+            val binding = requireNotNull(HookCompatibility.samsungDialog(Build.VERSION.SDK_INT))
+            val nativeBuilder = SamsungPickerBuilder.bind(
+                binding,
+                requireNotNull(s.controller.javaClass.classLoader),
+                parent,
+                s.context,
+                theme,
             )
-            Reflect.setObjectField(params!!, "i", s.strings.getString(R.string.back_to_recording))
+            val themed = nativeBuilder.context
             val content = LinearLayout(themed)
             content.setOrientation(LinearLayout.VERTICAL)
             content.setPadding(
-                SamsungRecordingUi.dp(themed!!, 24),
+                SamsungRecordingUi.dp(themed, 24),
                 0,
-                SamsungRecordingUi.dp(themed!!, 24),
+                SamsungRecordingUi.dp(themed, 24),
                 0,
             )
             s.pickerMode = mode
@@ -403,7 +394,7 @@ object SamsungRecordingUi {
             search.setImeOptions(EditorInfo.IME_ACTION_SEARCH)
             content.addView(
                 search,
-                android.widget.LinearLayout.LayoutParams(-1, SamsungRecordingUi.dp(themed!!, 56)),
+                android.widget.LinearLayout.LayoutParams(-1, SamsungRecordingUi.dp(themed, 56)),
             )
             val heading = LinearLayout(themed)
             heading.setGravity(Gravity.CENTER_VERTICAL)
@@ -413,7 +404,7 @@ object SamsungRecordingUi {
                 s.section,
                 android.widget.LinearLayout.LayoutParams(
                     0,
-                    SamsungRecordingUi.dp(themed!!, 48),
+                    SamsungRecordingUi.dp(themed, 48),
                     1f,
                 ),
             )
@@ -421,59 +412,56 @@ object SamsungRecordingUi {
             s.other = SamsungRecordingUi.nativeText(themed, s.modes.get(0))
             s.other!!.setTextSize(14f)
             s.other!!.setGravity(Gravity.CENTER)
-            s.other!!.setPadding(SamsungRecordingUi.dp(themed!!, 12), 0, 0, 0)
+            s.other!!.setPadding(SamsungRecordingUi.dp(themed, 12), 0, 0, 0)
             s.other!!.setTextColor(Reflect.getIntField(s.modes.get(0)!!, "selectedColor"))
             SamsungRecordingUi.selectable(s!!.other!!)
             heading.addView(
                 s.other,
-                android.widget.LinearLayout.LayoutParams(-2, SamsungRecordingUi.dp(themed!!, 48)),
+                android.widget.LinearLayout.LayoutParams(-2, SamsungRecordingUi.dp(themed, 48)),
             )
             content.addView(heading)
-            val listBox = FrameLayout(themed!!)
+            val listBox = FrameLayout(themed)
             s.rows = ListView(themed)
             s.rows!!.setDivider(null)
             s.rows!!.setClipToPadding(false)
-            s.rows!!.setPadding(0, 0, 0, SamsungRecordingUi.dp(themed!!, 8))
+            s.rows!!.setPadding(0, 0, 0, SamsungRecordingUi.dp(themed, 8))
             listBox.addView(s.rows, android.widget.FrameLayout.LayoutParams(-1, -1))
             s.message = SamsungRecordingUi.nativeText(themed, s.modes.get(0))
             s.message!!.setTextSize(14f)
             s.message!!.setGravity(Gravity.CENTER)
             s.message!!.setPadding(
-                SamsungRecordingUi.dp(themed!!, 8),
-                SamsungRecordingUi.dp(themed!!, 16),
-                SamsungRecordingUi.dp(themed!!, 8),
-                SamsungRecordingUi.dp(themed!!, 16),
+                SamsungRecordingUi.dp(themed, 8),
+                SamsungRecordingUi.dp(themed, 16),
+                SamsungRecordingUi.dp(themed, 8),
+                SamsungRecordingUi.dp(themed, 16),
             )
             listBox.addView(s.message, android.widget.FrameLayout.LayoutParams(-1, -1))
             s.rows!!.setEmptyView(s.message)
             content.addView(listBox, android.widget.LinearLayout.LayoutParams(-1, 0, 1f))
-            val available = themed!!.getResources().getDisplayMetrics().heightPixels
+            val available = themed.getResources().getDisplayMetrics().heightPixels
             val height =
                 max(
-                    SamsungRecordingUi.dp(themed!!, 180),
+                    SamsungRecordingUi.dp(themed, 180),
                     min(
-                        SamsungRecordingUi.dp(themed!!, 520),
-                        (available * .82f).toInt() - SamsungRecordingUi.dp(themed!!, 140),
+                        SamsungRecordingUi.dp(themed, 520),
+                        (available * .82f).toInt() - SamsungRecordingUi.dp(themed, 140),
                     ),
                 )
-            val frame = FrameLayout(themed!!)
+            val frame = FrameLayout(themed)
             frame.addView(content, android.widget.FrameLayout.LayoutParams(-1, height))
-            Reflect.setObjectField(params!!, "o", frame)
-            // Recorder releases can rename the factory while keeping the stock dialog type.
-            val factory = builder.javaClass.declaredMethods.singleOrNull {
-                it.parameterCount == 0 && parent.javaClass.isAssignableFrom(it.returnType)
-            }
-            val picker =
-                if (factory != null) factory.invoke(builder) as Dialog
-                else Reflect.callMethod(builder, binding.createMethod!!) as? Dialog
+            val picker = nativeBuilder.create(
+                s.strings.getString(if (mode == 3) R.string.choose_window else R.string.choose_app),
+                s.strings.getString(R.string.back_to_recording),
+                frame,
+            )
             s.picker = picker
-            val window = picker!!.getWindow()
+            val window = picker.getWindow()
             window!!.setType(parent.getWindow()!!.getAttributes().type)
             window!!.setSoftInputMode(
                 android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
                     android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
             )
-            picker!!.setCanceledOnTouchOutside(false)
+            picker.setCanceledOnTouchOutside(false)
             val decor = parent.getWindow()!!.getDecorView()
             val parentAttached = booleanArrayOf(true)
             val lifecycle: OnAttachStateChangeListener =
@@ -482,11 +470,11 @@ object SamsungRecordingUi {
 
                     override fun onViewDetachedFromWindow(v: View) {
                         parentAttached[0] = false
-                        picker!!.dismiss()
+                        picker.dismiss()
                     }
                 }
             decor.addOnAttachStateChangeListener(lifecycle)
-            picker!!.setOnDismissListener(
+            picker.setOnDismissListener(
                 OnDismissListener { d: DialogInterface? ->
                     decor.removeOnAttachStateChangeListener(lifecycle)
                     if (s.picker !== picker) return@OnDismissListener
@@ -526,14 +514,14 @@ object SamsungRecordingUi {
                 }
             )
             window.decorView.tag = "dev.ryuya.galaxyglass.capture_target"
-            picker!!.show()
+            picker.show()
             // hide() keeps Samsung's cancellation/service lifecycle intact; dismiss() would abort
             // setup.
             parent.hide()
 
             SamsungRecordingUi.load(rt, s, selectFull)
         } catch (error: Throwable) {
-            if (s.picker != null) s!!.picker!!.dismiss()
+            s.picker?.dismiss()
             rt.fail(error)
         }
     }
