@@ -43,6 +43,8 @@ object SamsungSettingsUi {
     fun install(loader: ClassLoader, allowedSettings: Set<String>? = null) {
         val fragment = Reflect.findClass("com.samsung.android.app.settings.SettingsFragment", loader)
         val preference = Reflect.findClass("androidx.preference.Preference", loader)
+        val group = Reflect.findClass("androidx.preference.PreferenceGroup", loader)
+        val addPreference = instanceMethod(group, "f", Void.TYPE, preference)
         val holder = Reflect.findClass("androidx.preference.PreferenceViewHolder", loader)
         val activity = Reflect.findClass("com.samsung.android.app.settings.SettingsActivity", loader)
         val bind = instanceMethod(preference, "onBindViewHolder", Void.TYPE, holder)
@@ -90,7 +92,7 @@ object SamsungSettingsUi {
                     if (p.hasThrowable() || !fragment.isInstance(p.thisObject)) return
                     try {
                         val owner = requireNotNull(p.thisObject)
-                        val state = SamsungSettingsUi.State(loader, owner, allowedSettings)
+                        val state = SamsungSettingsUi.State(loader, owner, allowedSettings, addPreference)
                         if (allowedSettings != null) liveFragments[owner] = Unit
                         Reflect.setAdditionalInstanceField(
                             p.thisObject,
@@ -176,7 +178,12 @@ object SamsungSettingsUi {
         return method
     }
 
-    private class State(loader: ClassLoader, fragment: Any, private val allowedSettings: Set<String>?) {
+    private class State(
+        loader: ClassLoader,
+        fragment: Any,
+        private val allowedSettings: Set<String>?,
+        private val addPreference: Method,
+    ) {
         private val preference = Reflect.findClass("androidx.preference.Preference", loader)
         private val clickSetter = checkNotNull(HostCallbacks.findSetter(
             preference, "setOnPreferenceClickListener", Boolean::class.javaPrimitiveType!!, preference,
@@ -246,8 +253,8 @@ object SamsungSettingsUi {
                 strings.getText(R.string.custom_settings_summary),
             )
             click(entry, Runnable { this.open() })
-            Reflect.callMethod(group, "f", entry)
-            Reflect.callMethod(Reflect.callMethod(fragment, "getPreferenceScreen")!!, "f", group)
+            addPreference.invoke(group, entry)
+            addPreference.invoke(Reflect.callMethod(fragment, "getPreferenceScreen"), group)
         }
 
         fun make(type: String?, key: String?, title: Int): Any? {
@@ -286,10 +293,10 @@ object SamsungSettingsUi {
                 })
                 masterPreferences.add(master)
             }
-            Reflect.callMethod(screen, "f", master)
+            addPreference.invoke(screen, master)
             val group = make("PreferenceCategory", "group." + name, R.string.custom_settings_entry)
             Reflect.callMethod(group!!, "setTitle", "")
-            Reflect.callMethod(screen!!, "f", group)
+            addPreference.invoke(screen, group)
             return group
         }
 
@@ -382,7 +389,7 @@ object SamsungSettingsUi {
                 val navigation = make("Preference", "nav." + page, titles[n])
                 Reflect.callMethod(navigation!!, "setSummary", strings.getText(summaries[n]))
                 click(navigation, Runnable { showPage(page!!) })
-                Reflect.callMethod(home!!, "f", navigation)
+                addPreference.invoke(home, navigation)
                 val screen = screen(page)
                 for (key in keys) {
                     val toggle = toggles.get(key)
@@ -399,7 +406,7 @@ object SamsungSettingsUi {
                         Reflect.callMethod(pref!!, "setSummary", strings.getText(toggle.detail))
                     changeSetter.invoke(pref, callback)
                     preferences.put(key, pref)
-                    Reflect.callMethod(screen!!, "f", pref)
+                    addPreference.invoke(screen, pref)
                 }
             }
         }
