@@ -1,6 +1,6 @@
 # Galaxy Capture Tools
 
-Installation requires Android 17 (API 37) or later.
+Installation requires Android 15 (API 35) or later.
 
 [日本語](README.md) · English
 
@@ -31,6 +31,8 @@ Hook initialization that needs settings or cached discovery results waits for th
 - Synchronize the companion app with **Custom settings** inside Samsung Capture settings.
 
 ## Requirements
+
+On compatible Galaxy devices running Android 15 and 16, you can hide the screenshot toolbar in games and skip its automatic analysis. Enable Samsung Capture in the module scope in Vector. Previously supported Android 16 firmware retains its recording features.
 
 On Galaxy devices running Android 17 / One UI 9, the SystemUI and Samsung Capture hooks require matching classes, method signatures and field types. Framework-dependent features require a reviewed firmware build. A supported root environment and Vector with libxposed API 102 are required. See [compatibility information (Japanese)](docs/compatibility/android17.md) for supported Samsung Capture and system versions.
 

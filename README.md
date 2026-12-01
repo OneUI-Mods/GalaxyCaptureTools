@@ -1,6 +1,6 @@
 # Galaxy Capture Tools
 
-インストールにはAndroid 17（API 37）以降が必要です。
+インストールにはAndroid 15（API 35）以降が必要です。
 
 [日本語](README.md) · [English](README.en.md)
 
@@ -32,12 +32,14 @@ Android標準とSamsungの画面録画・スクリーンショットを拡張す
 
 ## 対応環境
 
+Android 15・16の対応するGalaxyでは、Samsungキャプチャでゲーム中のスクリーンショットツールバーの非表示と、自動解析の省略を試せます。VectorでSamsungキャプチャを有効にしてください。従来の対応済みAndroid 16ビルドでは、引き続き画面録画機能を利用できます。
+
 Android 17 / One UI 9のGalaxyでは、SystemUIとSamsungキャプチャで必要なクラス・メソッド・フィールドが一致すると対応するフックを適用します。システムフレームワークに依存する機能は確認済みのビルドで動作します。対応するroot環境とlibxposed API 102対応Vectorが必要です。Samsungキャプチャやシステムの対応版は[互換性情報](docs/compatibility/android17.md)を参照してください。
 
 ## 導入・使い方
 
 1. [Releases](https://github.com/OneUI-Mods/GalaxyCaptureTools/releases)の署名済みrelease APKをインストールします。同じパッケージの更新は上書きできます。
-2. Vectorでモジュールを有効にし、Androidシステム、SystemUI、Samsungキャプチャを対象に選択します。初回のシステム側の読み込みにはシステムの起動し直しが必要です。
+2. Vectorでモジュールを有効にし、Androidシステム、SystemUI、Samsungキャプチャを対象に選択します。Android 15・16でスクリーンショットの機能を使う場合はSamsungキャプチャを選択してください。初回のシステム側の読み込みにはシステムの起動し直しが必要です。
 3. アプリで全体スイッチをONにし、必要な機能を個別に選びます。全体スイッチがOFFなら、個別の設定値を保存したまますべての拡張を停止します。
 4. 設定は次の録画・撮影から反映します。重要な録画の前には短い録画で映像・音声を確認してください。
 

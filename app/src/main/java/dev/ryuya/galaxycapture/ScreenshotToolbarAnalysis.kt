@@ -4,6 +4,7 @@ import android.content.Context
 import dev.ryuya.galaxycapture.hook.HookCallback
 import dev.ryuya.galaxycapture.hook.Hooks
 import dev.ryuya.galaxycapture.hook.Reflect
+import java.lang.reflect.Modifier
 
 /** Takes the toolbar's existing no-auto-analysis path for regular full screenshots. */
 internal object ScreenshotToolbarAnalysis {
@@ -21,7 +22,12 @@ internal object ScreenshotToolbarAnalysis {
             val isPartial = toolbar.getMethod("isPartialCaptureMode")
             val isFlex = toolbar.getMethod("isFlexPanelCaptureMode")
             val textSupported = features.getDeclaredMethod("isTextExtractionSupported", Context::class.java)
-            if (onFileSaved.returnType != Void.TYPE || textSupported.returnType != Boolean::class.javaPrimitiveType) return false
+            val boolean = Boolean::class.javaPrimitiveType
+            if (onFileSaved.returnType != Void.TYPE || textSupported.returnType != boolean ||
+                isPartial.returnType != boolean || isFlex.returnType != boolean ||
+                Modifier.isStatic(onFileSaved.modifiers) || !Modifier.isStatic(textSupported.modifiers) ||
+                Modifier.isStatic(isPartial.modifiers) || Modifier.isStatic(isFlex.modifiers)
+            ) return false
 
             Hooks.deoptimize(onFileSaved)
             val suppress = ThreadLocal<Boolean>()

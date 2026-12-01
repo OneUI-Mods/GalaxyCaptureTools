@@ -34,8 +34,13 @@ object SamsungSettingsUi {
     private const val KEY: String = "galaxycapture."
     private val ACTIVITY_STATE: String = SamsungSettingsUi.STATE + ".activity"
 
+    private val liveFragments = java.util.WeakHashMap<Any, Unit>()
+
+    internal fun idleForHotReload(): Boolean = liveFragments.isEmpty()
+
     @JvmStatic
-    fun install(loader: ClassLoader) {
+    @JvmOverloads
+    fun install(loader: ClassLoader, allowedSettings: Set<String>? = null) {
         val fragment = Reflect.findClass("com.samsung.android.app.settings.SettingsFragment", loader)
         val preference = Reflect.findClass("androidx.preference.Preference", loader)
         val holder = Reflect.findClass("androidx.preference.PreferenceViewHolder", loader)
@@ -82,9 +87,11 @@ object SamsungSettingsUi {
             create,
             object : HookCallback() {
                 override fun afterHookedMethod(p: MethodHookParam) {
-                    if (p.hasThrowable()) return
+                    if (p.hasThrowable() || !fragment.isInstance(p.thisObject)) return
                     try {
-                        val state = SamsungSettingsUi.State(loader, p.thisObject!!)
+                        val owner = requireNotNull(p.thisObject)
+                        val state = SamsungSettingsUi.State(loader, owner, allowedSettings)
+                        if (allowedSettings != null) liveFragments[owner] = Unit
                         Reflect.setAdditionalInstanceField(
                             p.thisObject,
                             SamsungSettingsUi.STATE,
@@ -146,6 +153,7 @@ object SamsungSettingsUi {
                         state.pause()
                         state.destroy()
                     }
+                    liveFragments.remove(p.thisObject)
                 }
             },
         )
@@ -156,13 +164,19 @@ object SamsungSettingsUi {
         name: String,
         returnType: Class<*>,
         vararg parameters: Class<*>,
-    ): Method = owner.getDeclaredMethod(name, *parameters).also {
-        check(!Modifier.isStatic(it.modifiers) && it.returnType == returnType) {
+    ): Method {
+        val method = try {
+            owner.getDeclaredMethod(name, *parameters)
+        } catch (missing: NoSuchMethodException) {
+            owner.getMethod(name, *parameters)
+        }
+        check(!Modifier.isStatic(method.modifiers) && method.returnType == returnType) {
             "Unsupported Samsung settings method: ${owner.name}.$name"
         }
+        return method
     }
 
-    private class State(loader: ClassLoader, fragment: Any) {
+    private class State(loader: ClassLoader, fragment: Any, private val allowedSettings: Set<String>?) {
         private val preference = Reflect.findClass("androidx.preference.Preference", loader)
         private val clickSetter = checkNotNull(HostCallbacks.findSetter(
             preference, "setOnPreferenceClickListener", Boolean::class.javaPrimitiveType!!, preference,
@@ -363,13 +377,14 @@ object SamsungSettingsUi {
             for (n in groups.indices) {
                 val group: Array<String?>? = groups[n]
                 val page: String? = group!![0]
+                val keys = group.drop(1).filter { allowedSettings == null || it in allowedSettings }
+                if (keys.isEmpty()) continue
                 val navigation = make("Preference", "nav." + page, titles[n])
                 Reflect.callMethod(navigation!!, "setSummary", strings.getText(summaries[n]))
                 click(navigation, Runnable { showPage(page!!) })
                 Reflect.callMethod(home!!, "f", navigation)
                 val screen = screen(page)
-                for (i in 1 until group!!.size) {
-                    val key: String? = group!![i]
+                for (key in keys) {
                     val toggle = toggles.get(key)
                     val pref: Any? =
                         if (toggle == null)

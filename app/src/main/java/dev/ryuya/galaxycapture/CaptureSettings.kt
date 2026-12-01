@@ -37,6 +37,9 @@ object CaptureSettings {
         false,
     )
 
+    val OLDER_SCREENSHOT_TOGGLES =
+        listOf(HIDE_GAME_SCREENSHOT_TOOLBAR, SKIP_SCREENSHOT_TOOLBAR_ANALYSIS)
+
     @JvmField
     val MASTER: CaptureSettings.Toggle =
         CaptureSettings.Toggle("enabled", R.string.enabled, R.string.master_scope_detail, false)

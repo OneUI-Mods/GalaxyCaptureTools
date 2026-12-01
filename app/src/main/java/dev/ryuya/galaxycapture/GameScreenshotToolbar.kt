@@ -10,6 +10,7 @@ import dev.ryuya.galaxycapture.hook.HookCallback
 import dev.ryuya.galaxycapture.hook.Hooks
 import dev.ryuya.galaxycapture.hook.Reflect
 import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 
 internal object GameScreenshotToolbar {
     private const val SCREENSHOT_UI_SERVICE =
@@ -27,6 +28,12 @@ internal object GameScreenshotToolbar {
             )
             val createServiceFragment =
                 service.getDeclaredMethod("createServiceFragment", Intent::class.java)
+            if (Modifier.isStatic(createFragment.modifiers) || Modifier.isStatic(createServiceFragment.modifiers) ||
+                createFragment.returnType.name !=
+                    "com.samsung.android.app.smartcapture.screenshot.ServiceFragmentForStandAlone" ||
+                createServiceFragment.returnType.name !=
+                    "com.samsung.android.app.smartcapture.screenshot.fragment.ServiceFragment"
+            ) return false
             val samsungGameLookup = findSamsungGameLookup()
 
             Hooks.deoptimize(createServiceFragment)

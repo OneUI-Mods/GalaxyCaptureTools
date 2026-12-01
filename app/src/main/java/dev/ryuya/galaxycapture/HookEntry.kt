@@ -97,10 +97,14 @@ class HookEntry : XposedModule() {
                 check(MainThreadReload.run(main) {
                     reconnectState = state
                     val recordingProcess = param.processName == SamsungRecorderOwners.PROCESS
-                    if (recordingProcess) check(trackRecorder(context, loader))
-                    else check(samsungRecordingIsSeparate(context))
-                    check(DexSymbols.canInstallNow(context))
-                    check(installSamsungHost(context, loader, recordingProcess))
+                    if (olderSamsungProcess(context.packageName, param.processName)) {
+                        installOlderSamsungHost(context, loader)
+                    } else {
+                        if (recordingProcess) check(trackRecorder(context, loader))
+                        else check(samsungRecordingIsSeparate(context))
+                        check(DexSymbols.canInstallNow(context))
+                        check(installSamsungHost(context, loader, recordingProcess))
+                    }
                     param.oldHookHandles.forEach { it.unhook() }
                     reconnectState = null
                     reportHotUpdate()
@@ -123,6 +127,8 @@ class HookEntry : XposedModule() {
         MainThreadReload.run(main) retire@{
             val runtime = samsungRuntime
             val state = workerState ?: reconnectState ?: return@retire false
+            if (Application.getProcessName() == SETTINGS && !SamsungSettingsUi.idleForHotReload())
+                return@retire false
             if (runtime == null) {
                 param.setSavedInstanceState(state)
                 DexSymbols.detachObserver()
@@ -300,7 +306,8 @@ class HookEntry : XposedModule() {
 
     private fun loadPackage(packageName: String, classLoader: ClassLoader?, systemServer: Boolean) {
         val reviewed = HookCompatibility.isCurrentSupported()
-        if (!reviewed && (systemServer || Build.VERSION.SDK_INT != 37 ||
+        val olderSamsung = !systemServer && olderSamsungProcess(packageName, Application.getProcessName())
+        if (!olderSamsung && !reviewed && (systemServer || Build.VERSION.SDK_INT != 37 ||
                 !Build.MANUFACTURER.equals("samsung", ignoreCase = true))) return
         try {
             if (systemServer) {
@@ -343,7 +350,10 @@ class HookEntry : XposedModule() {
                                 trackRecorder(hostContext, classLoader)
                             }
                             firstUnlock.run(hostContext) {
-                                if (Application.getProcessName() == ScreenshotAnalysisQuota.WORKER_PROCESS) {
+                                if (olderSamsung) {
+                                    if (classLoader != null && hostContext.packageName == SAMSUNG_CAPTURE)
+                                        installOlderSamsungHost(hostContext, classLoader)
+                                } else if (Application.getProcessName() == ScreenshotAnalysisQuota.WORKER_PROCESS) {
                                     if (classLoader != null &&
                                         ScreenshotAnalysisQuota.installWorkerHook(hostContext, classLoader)) {
                                         workerState = arrayOf(hostContext, classLoader)
@@ -394,6 +404,34 @@ class HookEntry : XposedModule() {
             }
         }
     }
+    private fun olderSamsungProcess(packageName: String, process: String): Boolean =
+        packageName == SAMSUNG_CAPTURE && (process == SAMSUNG_CAPTURE || process == SETTINGS) &&
+            Build.MANUFACTURER.equals("samsung", ignoreCase = true) &&
+            HookCompatibility.usesScreenshotCompatibility()
+
+    private fun installOlderSamsungHost(context: Context, loader: ClassLoader) {
+        Hooks.trackForHotReload()
+        workerState = arrayOf(context, loader)
+        if (Application.getProcessName() == SETTINGS) {
+            runCatching {
+                SamsungSettingsUi.install(
+                    loader,
+                    CaptureSettings.OLDER_SCREENSHOT_TOGGLES.map { it.key }.toSet(),
+                )
+            }.onFailure { Hooks.log("GalaxyCapture settings hooks unavailable: ${it.javaClass.simpleName}") }
+            return
+        }
+        val runtime = HookRuntime(context, "samsung", configureSymbols = false)
+        val toolbar = GameScreenshotToolbar.install(runtime, loader)
+        val analysis = ScreenshotToolbarAnalysis.install(runtime, loader)
+        if (toolbar || analysis) {
+            samsungRuntime = runtime
+            runtime.report("Screenshot controls: toolbar=$toolbar, analysis=$analysis")
+        } else {
+            runtime.tryRetireStandby {}
+        }
+    }
+
     private fun installScreenshotWorker(context: Context, loader: ClassLoader) {
         // The dedicated renderer path only calls a platform preload method.
         val runtime = HookRuntime(context, "systemui", configureSymbols = false)
@@ -407,5 +445,6 @@ class HookEntry : XposedModule() {
     private companion object {
         const val SYSTEM_UI = "com.android.systemui"
         const val SAMSUNG_CAPTURE = SamsungRecorderOwners.PACKAGE
+        const val SETTINGS = "$SAMSUNG_CAPTURE:settings"
     }
 }

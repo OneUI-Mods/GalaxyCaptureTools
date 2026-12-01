@@ -19,6 +19,9 @@ object HookCompatibility {
         )
     }
 
+    internal fun usesScreenshotCompatibility(): Boolean =
+        Build.VERSION.SDK_INT in 35..36 && !isCurrentSupported()
+
     @JvmStatic
     fun samsungDialog(sdk: Int): HookCompatibility.SamsungDialog? {
         return when (HookCompatibility.platform(sdk)) {

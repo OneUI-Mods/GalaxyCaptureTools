@@ -75,40 +75,115 @@ class MainActivity : AppCompatActivity() {
         safe.addView(master)
         addMasterSwitch(master)
         pages = SettingsTabs(this, safe, state)
-        val common = pages!!.page(R.string.tab_common)
+        val screenshotOnly = HookCompatibility.usesScreenshotCompatibility()
+        val common = if (screenshotOnly) null else pages!!.page(R.string.tab_common)
         val galaxy = pages!!.page(R.string.tab_galaxy)
         val operation = pages!!.page(R.string.tab_status)
         val information = pages!!.page(R.string.tab_about)
-        val startupCard = MaterialCardView(this)
-        val startup =
-            LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(16), dp(8), dp(16), dp(16))
-            }
-        startup.addView(
-            MaterialSwitch(this).apply {
-                setText(R.string.start_on_boot)
-                minHeight = (56 * resources.displayMetrics.density).toInt()
-                isChecked = BootSettings.enabled(this@MainActivity)
-                setOnCheckedChangeListener { _, checked ->
-                    BootSettings.setEnabled(this@MainActivity, checked)
+        if (!screenshotOnly) {
+            val startupCard = MaterialCardView(this)
+            val startup =
+                LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(16), dp(8), dp(16), dp(16))
                 }
+            startup.addView(
+                MaterialSwitch(this).apply {
+                    setText(R.string.start_on_boot)
+                    minHeight = (56 * resources.displayMetrics.density).toInt()
+                    isChecked = BootSettings.enabled(this@MainActivity)
+                    setOnCheckedChangeListener { _, checked ->
+                        BootSettings.setEnabled(this@MainActivity, checked)
+                    }
+                },
+            )
+            startup.addView(MaterialTextView(this).apply { setText(R.string.start_on_boot_detail) })
+            startupCard.addView(startup)
+            information.addView(startupCard)
+        }
+
+        val galaxyOptions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (!screenshotOnly) addScope(galaxy, R.string.scope_galaxy_title, R.string.scope_galaxy_detail)
+        galaxy.addView(galaxyOptions)
+        individual.add(galaxyOptions)
+        if (common != null) {
+            addFullCaptureOptions(common, galaxyOptions)
+        } else {
+            addHeading(galaxyOptions, R.string.section_screenshot)
+            for (setting in CaptureSettings.OLDER_SCREENSHOT_TOGGLES) {
+                addSwitch(galaxyOptions, setting.key, setting.title, setting.detail, setting.defaultValue)
+            }
+        }
+        updateEnabled()
+        status = MaterialTextView(this)
+        status!!.setTextSize(14f)
+        status!!.setPadding(dp(16), dp(16), dp(16), dp(16))
+        val card = MaterialCardView(this)
+        card.addView(status)
+        operation.addView(card)
+        val refresh = MaterialButton(ContextThemeWrapper(this, R.style.TonalActionTheme))
+        refresh.setText(R.string.refresh)
+        refresh.setOnClickListener(android.view.View.OnClickListener { v: View? -> showStatus() })
+        operation.addView(refresh)
+        val reset =
+            MaterialButton(
+                this,
+                null,
+                com.google.android.material.R.attr.materialButtonOutlinedStyle,
+            )
+        reset.setText(R.string.reset_guard)
+        reset.setOnClickListener(
+            android.view.View.OnClickListener { v: View? ->
+                MaterialAlertDialogBuilder(this)
+                    .setTitle(R.string.reset_guard)
+                    .setMessage(R.string.reset_detail)
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(
+                        android.R.string.ok,
+                        android.content.DialogInterface.OnClickListener {
+                            _: android.content.DialogInterface?,
+                            w: Int ->
+                            getSharedPreferences("config", 0)
+                                .edit()
+                                .putString("reset", UUID.randomUUID().toString())
+                                .apply()
+                            notifyConfig()
+                            showStatus()
+                        },
+                    )
+                    .show()
             },
         )
-        startup.addView(MaterialTextView(this).apply { setText(R.string.start_on_boot_detail) })
-        startupCard.addView(startup)
-        information.addView(startupCard)
+        operation.addView(reset)
+        val version = MaterialTextView(this)
+        version.setText(getString(R.string.app_version, BuildConfig.VERSION_NAME))
+        version.setTextAppearance(
+            com.google.android.material.R.style.TextAppearance_Material3_TitleMedium,
+        )
+        information.addView(version)
+        val intro = MaterialTextView(this)
+        intro.setText(if (screenshotOnly) R.string.intro_older_screenshots else R.string.intro)
+        intro.setTextSize(16f)
+        intro.setPadding(0, dp(16), 0, dp(24))
+        information.addView(intro)
+        val notice = MaterialButton(ContextThemeWrapper(this, R.style.TonalActionTheme))
+        notice.setText(R.string.licenses)
+        notice.setOnClickListener(
+            android.view.View.OnClickListener { v: View? ->
+                startActivity(Intent(this, LicensesActivity::class.java))
+            },
+        )
+        information.addView(notice)
+        pages!!.restore()
+        showStatus()
+    }
 
+    private fun addFullCaptureOptions(common: LinearLayout, galaxyOptions: LinearLayout) {
         addScope(common, R.string.scope_common_title, R.string.scope_common_detail)
-        addScope(galaxy, R.string.scope_galaxy_title, R.string.scope_galaxy_detail)
         val commonOptions = LinearLayout(this)
         commonOptions.setOrientation(LinearLayout.VERTICAL)
         common.addView(commonOptions)
-        val galaxyOptions = LinearLayout(this)
-        galaxyOptions.setOrientation(LinearLayout.VERTICAL)
-        galaxy.addView(galaxyOptions)
         individual.add(commonOptions)
-        individual.add(galaxyOptions)
         addHeading(commonOptions, R.string.section_video)
         addSwitch(commonOptions, "rotation", R.string.rotation, R.string.rotation_detail, true)
         addSwitch(
@@ -220,68 +295,6 @@ class MainActivity : AppCompatActivity() {
             R.string.hide_recording_controls_detail,
             false,
         )
-        updateEnabled()
-        status = MaterialTextView(this)
-        status!!.setTextSize(14f)
-        status!!.setPadding(dp(16), dp(16), dp(16), dp(16))
-        val card = MaterialCardView(this)
-        card.addView(status)
-        operation.addView(card)
-        val refresh = MaterialButton(ContextThemeWrapper(this, R.style.TonalActionTheme))
-        refresh.setText(R.string.refresh)
-        refresh.setOnClickListener(android.view.View.OnClickListener { v: View? -> showStatus() })
-        operation.addView(refresh)
-        val reset =
-            MaterialButton(
-                this,
-                null,
-                com.google.android.material.R.attr.materialButtonOutlinedStyle,
-            )
-        reset.setText(R.string.reset_guard)
-        reset.setOnClickListener(
-            android.view.View.OnClickListener { v: View? ->
-                MaterialAlertDialogBuilder(this)
-                    .setTitle(R.string.reset_guard)
-                    .setMessage(R.string.reset_detail)
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(
-                        android.R.string.ok,
-                        android.content.DialogInterface.OnClickListener {
-                            _: android.content.DialogInterface?,
-                            w: Int ->
-                            getSharedPreferences("config", 0)
-                                .edit()
-                                .putString("reset", UUID.randomUUID().toString())
-                                .apply()
-                            notifyConfig()
-                            showStatus()
-                        },
-                    )
-                    .show()
-            },
-        )
-        operation.addView(reset)
-        val version = MaterialTextView(this)
-        version.setText(getString(R.string.app_version, BuildConfig.VERSION_NAME))
-        version.setTextAppearance(
-            com.google.android.material.R.style.TextAppearance_Material3_TitleMedium,
-        )
-        information.addView(version)
-        val intro = MaterialTextView(this)
-        intro.setText(R.string.intro)
-        intro.setTextSize(16f)
-        intro.setPadding(0, dp(16), 0, dp(24))
-        information.addView(intro)
-        val notice = MaterialButton(ContextThemeWrapper(this, R.style.TonalActionTheme))
-        notice.setText(R.string.licenses)
-        notice.setOnClickListener(
-            android.view.View.OnClickListener { v: View? ->
-                startActivity(Intent(this, LicensesActivity::class.java))
-            },
-        )
-        information.addView(notice)
-        pages!!.restore()
-        showStatus()
     }
 
     private fun addMasterSwitch(parent: LinearLayout) {
