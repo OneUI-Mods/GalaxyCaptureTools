@@ -81,41 +81,56 @@ class HookEntry : XposedModule() {
             SystemScreenshotStandby.isDedicatedScreenshotProcess() -> installScreenshotWorker(context, loader)
             isProcessOf(param.processName, SYSTEM_UI) -> {
                 check(context.packageName == SYSTEM_UI)
-                check(MainThreadReload.run(main) {
-                    reconnectState = state
-                    check(DexSymbols.canInstallNow(context))
-                    installSystemUi(context, loader, state.getOrNull(2))
-                    param.oldHookHandles.forEach { it.unhook() }
-                    reconnectState = null
-                    reportHotUpdate()
-                    true
-                }) { "SystemUI main thread was unavailable" }
+                reconnectAfterDiscovery(param, context, state) {
+                    installSystemUi(context, context.classLoader, state.getOrNull(2))
+                }
                 return
             }
             isProcessOf(param.processName, SAMSUNG_CAPTURE) -> {
                 check(context.packageName == SAMSUNG_CAPTURE)
-                check(MainThreadReload.run(main) {
-                    reconnectState = state
-                    val recordingProcess = param.processName == SamsungRecorderOwners.PROCESS
-                    if (olderSamsungProcess(context.packageName, param.processName)) {
+                val process = param.processName
+                val olderHost = olderSamsungProcess(context.packageName, process)
+                reconnectAfterDiscovery(param, context, state, waitForDiscovery = !olderHost) {
+                    if (olderHost) {
                         installOlderSamsungHost(context, loader)
                     } else {
-                        if (recordingProcess) check(trackRecorder(context, loader))
+                        val recordingProcess = process == SamsungRecorderOwners.PROCESS
+                        if (recordingProcess) check(trackRecorder(context, context.classLoader))
                         else check(samsungRecordingIsSeparate(context))
-                        check(DexSymbols.canInstallNow(context))
-                        check(installSamsungHost(context, loader, recordingProcess))
+                        check(installSamsungHost(context, context.classLoader, recordingProcess))
                     }
-                    param.oldHookHandles.forEach { it.unhook() }
-                    reconnectState = null
-                    reportHotUpdate()
-                    true
-                }) { "Samsung Capture main thread was unavailable" }
+                }
                 return
             }
             else -> error("Unsupported capture host")
         }
         param.oldHookHandles.forEach { it.unhook() }
         reportHotUpdate()
+    }
+
+    private fun reconnectAfterDiscovery(
+        param: HotReloadedParam,
+        context: Context,
+        state: Array<*>,
+        waitForDiscovery: Boolean = true,
+        reconnect: () -> Unit,
+    ) {
+        check(MainThreadReload.run(main) {
+            reconnectState = state
+            param.oldHookHandles.forEach { it.unhook() }
+            val restore = restore@{
+                if (reconnectState !== state) return@restore
+                runCatching {
+                    reconnect()
+                    reconnectState = null
+                    reportHotUpdate()
+                }.onFailure { error -> Hooks.log("GalaxyCapture hot reload failed: $error") }
+                Unit
+            }
+            if (waitForDiscovery) DexSymbols.whenPrepared(context, requireProof = true, action = restore)
+            else restore()
+            true
+        }) { "Capture host main thread was unavailable" }
     }
 
     private fun reportHotUpdate() {
