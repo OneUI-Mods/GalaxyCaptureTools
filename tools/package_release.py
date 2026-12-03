@@ -34,7 +34,7 @@ def validate(apk, aapt):
         aapt, "dump", "xmltree", "--file", "AndroidManifest.xml", apk, capture=True
     ).stdout
     if ("io.github.libxposed.service.XposedProvider" not in manifest
-            or "dev.ryuya.galaxycapture.XposedService" not in manifest):
+            or "net.ryuya_dev.galaxycapture.XposedService" not in manifest):
         raise RuntimeError("Missing official API 102 app-side Binder provider")
 
     with zipfile.ZipFile(apk) as archive:
@@ -195,7 +195,7 @@ def main():
         json.dumps(
             {
                 "schema": 1,
-                "packageName": "dev.ryuya.galaxycapture",
+                "packageName": "net.ryuya_dev.galaxycapture",
                 "versionCode": element["versionCode"],
                 "versionName": version,
                 "apk": apk.name,

@@ -1,11 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
   <permission
-    android:name="dev.ryuya.galaxycapture.permission.CONFIG"
+    android:name="net.ryuya_dev.galaxycapture.permission.CONFIG"
     android:protectionLevel="signature" />
-  <uses-permission android:name="dev.ryuya.galaxycapture.permission.CONFIG" />
+  <uses-permission android:name="net.ryuya_dev.galaxycapture.permission.CONFIG" />
   <queries>
-        <package android:name="dev.ryuya.galaxyglass"/>
+        <package android:name="net.ryuya_dev.galaxyglass"/>
     <package android:name="com.android.systemui" />
     <package android:name="com.samsung.android.app.smartcapture" />
   </queries>
@@ -27,7 +27,7 @@
     </activity>
     <provider
       android:name=".ConfigProvider"
-      android:authorities="dev.ryuya.galaxycapture.config"
+      android:authorities="net.ryuya_dev.galaxycapture.config"
       android:exported="true" />
     <activity
       android:name=".LicensesActivity"
@@ -42,8 +42,8 @@
         <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
       </intent-filter>
     </receiver>
-          <provider android:name="dev.ryuya.galaxycapture.compat.DexKitProvider" android:authorities="${applicationId}.dexkit" android:exported="true" />
-        <receiver android:name="dev.ryuya.galaxycapture.compat.DexKitPackageReceiver" android:exported="false">
+          <provider android:name="net.ryuya_dev.galaxycapture.compat.DexKitProvider" android:authorities="${applicationId}.dexkit" android:exported="true" />
+        <receiver android:name="net.ryuya_dev.galaxycapture.compat.DexKitPackageReceiver" android:exported="false">
             <intent-filter><action android:name="android.intent.action.PACKAGE_REPLACED"/><action android:name="android.intent.action.PACKAGE_ADDED"/><data android:scheme="package"/></intent-filter>
         </receiver>
     </application>

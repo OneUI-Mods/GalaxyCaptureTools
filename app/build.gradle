@@ -3,18 +3,18 @@ plugins {
 }
 
 android {
-    namespace 'dev.ryuya.galaxycapture'
+    namespace 'net.ryuya_dev.galaxycapture'
     compileSdk {
         version = release(37) { minorApiLevel = 2 }
     }
     buildToolsVersion '37.0.0'
 
     defaultConfig {
-        applicationId 'dev.ryuya.galaxycapture'
+        applicationId 'net.ryuya_dev.galaxycapture'
         minSdk 35
         targetSdk 37
-        versionCode 59
-        versionName '0.4.35'
+        versionCode 60
+        versionName '0.4.36'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
 
