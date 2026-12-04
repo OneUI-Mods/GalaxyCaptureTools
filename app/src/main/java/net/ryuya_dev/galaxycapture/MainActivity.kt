@@ -309,7 +309,8 @@ class MainActivity : AppCompatActivity() {
         heading.setPadding(dp(16), dp(8), dp(16), dp(8))
         parent.addView(heading)
         val card = MaterialCardView(this)
-        card.setRadius(dp(28).toFloat())
+        card.setCardElevation(0f)
+        card.setRadius(dp(24).toFloat())
         card.setStrokeWidth(0)
         card.setCardBackgroundColor(
             MaterialColors.getColor(
@@ -459,7 +460,7 @@ class MainActivity : AppCompatActivity() {
                 androidx.appcompat.R.attr.colorPrimary,
             ),
         )
-        label.setPadding(dp(16), dp(12), dp(16), dp(4))
+        label.setPadding(dp(16), dp(16), dp(16), dp(8))
         ViewCompat.setAccessibilityHeading(label, true)
         section(parent)!!.addView(label)
     }
