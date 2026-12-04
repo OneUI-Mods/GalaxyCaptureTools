@@ -152,6 +152,10 @@ class MainActivity : AppCompatActivity() {
                         },
                     )
                     .show()
+                    .findViewById<android.widget.TextView>(android.R.id.message)
+                    ?.apply {
+                        setLineSpacing(4 * resources.displayMetrics.density, 1f)
+                    }
             },
         )
         operation.addView(reset)
