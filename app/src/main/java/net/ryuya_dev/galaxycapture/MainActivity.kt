@@ -300,7 +300,13 @@ class MainActivity : AppCompatActivity() {
     private fun addMasterSwitch(parent: LinearLayout) {
         val heading = MaterialTextView(this)
         heading.setText(R.string.enabled)
-        heading.setPadding(dp(8), 0, 0, dp(8))
+        heading.setTextAppearance(
+            com.google.android.material.R.style.TextAppearance_Material3_TitleSmall,
+        )
+        heading.setTextColor(
+            MaterialColors.getColor(heading, androidx.appcompat.R.attr.colorPrimary),
+        )
+        heading.setPadding(dp(16), dp(8), dp(16), dp(8))
         parent.addView(heading)
         val card = MaterialCardView(this)
         card.setRadius(dp(28).toFloat())
@@ -313,9 +319,11 @@ class MainActivity : AppCompatActivity() {
         )
         val toggle = MaterialSwitch(this)
         toggle.setContentDescription(getString(R.string.enabled))
-        toggle.setTextSize(20f)
-        toggle.setMinHeight(dp(64))
-        toggle.setPadding(dp(24), dp(8), dp(24), dp(8))
+        toggle.setTextAppearance(
+            com.google.android.material.R.style.TextAppearance_Material3_TitleLarge,
+        )
+        toggle.setMinHeight(dp(72))
+        toggle.setPadding(dp(24), dp(12), dp(24), dp(12))
         toggles.put("enabled", toggle)
         toggle.setOnCheckedChangeListener(
             OnCheckedChangeListener { button: CompoundButton?, on: Boolean ->
@@ -332,8 +340,16 @@ class MainActivity : AppCompatActivity() {
         parent.addView(card)
         val detail = MaterialTextView(this)
         detail.setText(R.string.master_scope_detail)
-        detail.setTextSize(12f)
-        detail.setPadding(dp(8), dp(8), dp(8), dp(8))
+        detail.setTextAppearance(
+            com.google.android.material.R.style.TextAppearance_Material3_BodySmall,
+        )
+        detail.setTextColor(
+            MaterialColors.getColor(
+                detail,
+                com.google.android.material.R.attr.colorOnSurfaceVariant,
+            ),
+        )
+        detail.setPadding(dp(16), dp(8), dp(16), dp(16))
         parent.addView(detail)
     }
 
@@ -360,7 +376,7 @@ class MainActivity : AppCompatActivity() {
         )
         val body = LinearLayout(this)
         body.setOrientation(LinearLayout.VERTICAL)
-        body.setPadding(dp(16), dp(16), dp(16), dp(16))
+        body.setPadding(dp(20), dp(20), dp(20), dp(20))
         val label = MaterialTextView(this)
         label.setText(title)
         label.setTextAppearance(
@@ -370,6 +386,16 @@ class MainActivity : AppCompatActivity() {
         body.addView(label)
         val description = MaterialTextView(this)
         description.setText(detail)
+        description.setTextAppearance(
+            com.google.android.material.R.style.TextAppearance_Material3_BodyMedium,
+        )
+        description.setTextColor(
+            MaterialColors.getColor(
+                description,
+                com.google.android.material.R.attr.colorOnSurfaceVariant,
+            ),
+        )
+        description.setLineSpacing(dp(2).toFloat(), 1f)
         description.setPadding(0, dp(8), 0, 0)
         body.addView(description)
         if (title == R.string.scope_common_title) {
@@ -396,7 +422,7 @@ class MainActivity : AppCompatActivity() {
         )
         val body = LinearLayout(this)
         body.setOrientation(LinearLayout.VERTICAL)
-        body.setPadding(dp(4), dp(4), dp(4), dp(4))
+        body.setPadding(dp(4), dp(8), dp(4), dp(8))
         card.addView(body)
         val position = android.widget.LinearLayout.LayoutParams(-1, -2)
         position.bottomMargin = dp(16)
@@ -433,7 +459,7 @@ class MainActivity : AppCompatActivity() {
                 androidx.appcompat.R.attr.colorPrimary,
             ),
         )
-        label.setPadding(dp(16), dp(16), dp(16), dp(4))
+        label.setPadding(dp(16), dp(12), dp(16), dp(4))
         ViewCompat.setAccessibilityHeading(label, true)
         section(parent)!!.addView(label)
     }
@@ -493,6 +519,9 @@ class MainActivity : AppCompatActivity() {
         val label = MaterialTextView(this)
         val current = AudioLevels.clamp(getSharedPreferences("config", 0).getInt(key, 100))
         label.setText(getString(title) + ": " + current + "%")
+        label.setTextAppearance(
+            com.google.android.material.R.style.TextAppearance_Material3_TitleMedium,
+        )
         box.addView(label)
         val slider = Slider(this)
         levels.put(key, slider)
