@@ -555,10 +555,10 @@ class MainActivity : AppCompatActivity() {
         if (preview != null) preview!!.invalidate()
         val enabled = getSharedPreferences("config", 0).getBoolean("enabled", false)
         for (group in individual) {
-            setChildrenEnabled(group!!, enabled)
-            group!!.setAlpha(if (enabled) 1f else .38f)
+            val section = requireNotNull(group)
+            setChildrenEnabled(section, enabled)
             updateVolumeEnabled(
-                group,
+                section,
                 enabled && getSharedPreferences("config", 0).getBoolean("recording_volume", false),
             )
         }
@@ -567,7 +567,6 @@ class MainActivity : AppCompatActivity() {
     private fun updateVolumeEnabled(view: View, enabled: Boolean) {
         if ("recording-volume" == view.getTag()) {
             setChildrenEnabled(view, enabled)
-            view.setAlpha(if (enabled) 1f else .38f)
         } else if (view is ViewGroup)
             for (i in 0 until view.getChildCount()) updateVolumeEnabled(view.getChildAt(i), enabled)
     }
