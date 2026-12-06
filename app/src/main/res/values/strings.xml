@@ -96,6 +96,8 @@
   <string name="hide_game_screenshot_toolbar_detail">Save screenshots normally while hiding the toolbar at the bottom when capturing a game.</string>
   <string name="samsung_capture_standby">Keep Samsung Capture ready</string>
   <string name="samsung_capture_standby_detail">Keeps Samsung Capture in memory to reduce startup work for screenshots. Uses extra RAM while enabled.</string>
+  <string name="samsung_capture_idle_trim">Trim Samsung Capture GPU memory when idle</string>
+  <string name="samsung_capture_idle_trim_detail">Releases GPU and graphics caches shortly after the screenshot toolbar closes while keeping standby active.</string>
   <string name="secure_screenshot">Capture restricted screenshots</string>
   <string name="secure_screenshot_detail">Allow Samsung screenshots of windows protected with FLAG_SECURE. Screen recording has a separate switch. Protected video may remain black. Off by default.</string>
   <string name="secure_recording">Capture restricted recordings</string>

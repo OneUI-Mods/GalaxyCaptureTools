@@ -93,6 +93,13 @@ class HookEntry : XposedModule() {
                 reconnectAfterDiscovery(param, context, state, waitForDiscovery = !olderHost) {
                     if (olderHost) {
                         installOlderSamsungHost(context, loader)
+                    } else if (
+                        !HookCompatibility.isCurrentSupported() &&
+                            !DexSymbols.provenTarget(context.classLoader)
+                    ) {
+                        if (process == SAMSUNG_CAPTURE) {
+                            installScreenshotIdleTrimOnly(context, context.classLoader)
+                        }
                     } else {
                         val recordingProcess = process == SamsungRecorderOwners.PROCESS
                         if (recordingProcess) check(trackRecorder(context, context.classLoader))
@@ -186,15 +193,35 @@ class HookEntry : XposedModule() {
         }
     }
 
+    /**
+     * Samsung Captureの録画側シンボルが新ビルドで未解決でも、
+     * 独自DexKitアンカーで特定する待機時GPU解放だけは安全に有効化する。
+     */
+    private fun installScreenshotIdleTrimOnly(context: Context, loader: ClassLoader): Boolean {
+        Hooks.trackForHotReload()
+        val runtime = HookRuntime(context, "samsung")
+        val ready = SamsungCaptureIdleTrim.install(runtime, loader)
+        samsungRuntime = runtime
+        workerState = arrayOf(context, loader)
+        return ready
+    }
+
     private fun installSamsungHost(context: Context, loader: ClassLoader, recordingProcess: Boolean): Boolean {
         Hooks.trackForHotReload()
         val runtime = HookRuntime(context, "samsung")
+        val idleTrimReady = if (!recordingProcess) SamsungCaptureIdleTrim.install(runtime, loader) else false
         val ready = try {
             val screenshotHooksReady = SamsungSelection.installRecorder(runtime, loader)
-            recordingProcess || screenshotHooksReady
+            recordingProcess || screenshotHooksReady || idleTrimReady
         } catch (error: Throwable) {
-            runtime.fail(error)
-            false
+            if (idleTrimReady) {
+                // スクリーンショット専用プロセスではレコーダー側シンボル不一致時に待機GPU解放を維持する。
+                Hooks.log("GalaxyCapture recorder hooks skipped in screenshot process: ${error.javaClass.simpleName}")
+                true
+            } else {
+                runtime.fail(error)
+                false
+            }
         }
         // Preserve the ability to retry with the next APK if stock contracts change.
         samsungRuntime = runtime
@@ -394,6 +421,11 @@ class HookEntry : XposedModule() {
         val reviewed = HookCompatibility.isCurrentSupported()
         DexSymbols.whenPrepared(hostContext, requireProof = !reviewed) {
             if (!reviewed && !DexSymbols.provenTarget(classLoader)) {
+                if (!system && classLoader != null && Application.getProcessName() == SAMSUNG_CAPTURE) {
+                    Hooks.log("GalaxyCapture full contract unavailable; enabling DexKit idle GPU trim")
+                    installScreenshotIdleTrimOnly(hostContext, classLoader)
+                    return@whenPrepared
+                }
                 Hooks.log("GalaxyCapture host contract unavailable: ${hostContext.packageName}")
                 return@whenPrepared
             }
@@ -411,11 +443,13 @@ class HookEntry : XposedModule() {
                 return@whenPrepared
             }
             val runtime = HookRuntime(hostContext, if (system) "systemui" else "samsung")
+            val idleTrimReady = if (!system) SamsungCaptureIdleTrim.install(runtime, classLoader) else false
             try {
                 if (system) SamsungSelection.installSystemUi(runtime, classLoader)
                 else SamsungSelection.installRecorder(runtime, classLoader)
             } catch (error: Throwable) {
-                runtime.fail(error)
+                if (!idleTrimReady) runtime.fail(error)
+                else Hooks.log("GalaxyCapture recorder hooks skipped: ${error.javaClass.simpleName}")
             }
         }
     }

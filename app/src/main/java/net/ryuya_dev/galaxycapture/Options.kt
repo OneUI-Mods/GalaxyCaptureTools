@@ -29,6 +29,7 @@ data class Options(
     val systemScreenshotStandby: Boolean = false,
     val skipScreenshotToolbarAnalysis: Boolean = false,
     val hideGameScreenshotToolbar: Boolean = false,
+    val samsungCaptureIdleTrim: Boolean = false,
 ) {
 
     companion object {
@@ -94,10 +95,14 @@ data class Options(
                         CaptureSettings.HIDE_GAME_SCREENSHOT_TOOLBAR.key,
                         CaptureSettings.HIDE_GAME_SCREENSHOT_TOOLBAR.defaultValue,
                     ),
+                    b.getBoolean(
+                        CaptureSettings.SAMSUNG_CAPTURE_IDLE_TRIM.key,
+                        CaptureSettings.SAMSUNG_CAPTURE_IDLE_TRIM.defaultValue,
+                    ),
                 )
         }
     }
 
     override fun toString(): String =
-        "Options[enabled=$enabled, rotation=$rotation, samsungApp=$samsungApp, singleWindow=$singleWindow, appAudioOnly=$appAudioOnly, ignoreHalfTurns=$ignoreHalfTurns, hideDuplicateIndicator=$hideDuplicateIndicator, speakerMedia=$speakerMedia, excludeCaptureControls=$excludeCaptureControls, hideRecordingControls=$hideRecordingControls, countdown=$countdown, secureScreenshot=$secureScreenshot, secureRecording=$secureRecording, recordingVolume=$recordingVolume, mediaVolume=$mediaVolume, micVolume=$micVolume, recordingIconRight=$recordingIconRight, includeCallAudio=$includeCallAudio, samsungCaptureStandby=$samsungCaptureStandby, systemScreenshotStandby=$systemScreenshotStandby, skipScreenshotToolbarAnalysis=$skipScreenshotToolbarAnalysis, hideGameScreenshotToolbar=$hideGameScreenshotToolbar]"
+        "Options[enabled=$enabled, rotation=$rotation, samsungApp=$samsungApp, singleWindow=$singleWindow, appAudioOnly=$appAudioOnly, ignoreHalfTurns=$ignoreHalfTurns, hideDuplicateIndicator=$hideDuplicateIndicator, speakerMedia=$speakerMedia, excludeCaptureControls=$excludeCaptureControls, hideRecordingControls=$hideRecordingControls, countdown=$countdown, secureScreenshot=$secureScreenshot, secureRecording=$secureRecording, recordingVolume=$recordingVolume, mediaVolume=$mediaVolume, micVolume=$micVolume, recordingIconRight=$recordingIconRight, includeCallAudio=$includeCallAudio, samsungCaptureStandby=$samsungCaptureStandby, systemScreenshotStandby=$systemScreenshotStandby, skipScreenshotToolbarAnalysis=$skipScreenshotToolbarAnalysis, hideGameScreenshotToolbar=$hideGameScreenshotToolbar, samsungCaptureIdleTrim=$samsungCaptureIdleTrim]"
 }

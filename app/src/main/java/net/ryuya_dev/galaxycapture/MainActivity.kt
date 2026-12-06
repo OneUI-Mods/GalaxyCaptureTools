@@ -270,6 +270,7 @@ class MainActivity : AppCompatActivity() {
         val screenshotOptions = listOf(
             CaptureSettings.HIDE_GAME_SCREENSHOT_TOOLBAR,
             CaptureSettings.SAMSUNG_CAPTURE_STANDBY,
+            CaptureSettings.SAMSUNG_CAPTURE_IDLE_TRIM,
             CaptureSettings.SYSTEM_SCREENSHOT_STANDBY,
             CaptureSettings.SKIP_SCREENSHOT_TOOLBAR_ANALYSIS,
             CaptureSettings.SCREENSHOT_ANALYSIS_CPU_LIMIT,

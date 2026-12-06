@@ -96,6 +96,8 @@
   <string name="hide_game_screenshot_toolbar_detail">在游戏中截图时隐藏屏幕底部的工具栏，并照常保存截图。</string>
   <string name="samsung_capture_standby">让 Samsung 截图保持待机</string>
   <string name="samsung_capture_standby_detail">将 Samsung 截图保留在内存中，减少截图时的启动开销。启用后会增加内存占用。</string>
+  <string name="samsung_capture_idle_trim">空闲时释放 Samsung 截图的 GPU 内存</string>
+  <string name="samsung_capture_idle_trim_detail">保持待机状态的同时，在截图工具栏关闭片刻后释放未使用的 GPU 与图形缓存。</string>
   <string name="secure_screenshot">解除截图限制</string>
   <string name="secure_screenshot_detail">允许Samsung截图捕获FLAG_SECURE保护的窗口。与录屏设置独立。受保护的视频仍可能显示为黑屏。默认关闭。</string>
   <string name="secure_recording">解除录屏限制</string>

@@ -96,6 +96,8 @@
   <string name="hide_game_screenshot_toolbar_detail">ゲーム中にスクリーンショットを撮ると、画面下のツールバーを表示せずに画像を保存します。</string>
   <string name="samsung_capture_standby">Samsungキャプチャを待機させる</string>
   <string name="samsung_capture_standby_detail">Samsungキャプチャをメモリに保持し、スクショ時の起動負荷を減らします。有効中はメモリ使用量が増えます。</string>
+  <string name="samsung_capture_idle_trim">待機中のSamsungキャプチャのGPUメモリを解放</string>
+  <string name="samsung_capture_idle_trim_detail">待機状態を保ったまま、スクショ操作UIが閉じて少し経つと不要なGPU・描画キャッシュを解放します。</string>
   <string name="secure_screenshot">スクショの制限を解除</string>
   <string name="secure_screenshot_detail">FLAG_SECUREで保護された画面をSamsungのスクショで撮影します。録画の設定とは独立しています。保護された動画などは黒くなる場合があります。初期設定はOFFです。</string>
   <string name="secure_recording">録画の制限を解除</string>

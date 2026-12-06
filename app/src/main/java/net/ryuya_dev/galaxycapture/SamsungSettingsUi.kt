@@ -349,6 +349,7 @@ object SamsungSettingsUi {
                         "screenshots",
                         CaptureSettings.HIDE_GAME_SCREENSHOT_TOOLBAR.key,
                         CaptureSettings.SAMSUNG_CAPTURE_STANDBY.key,
+                        CaptureSettings.SAMSUNG_CAPTURE_IDLE_TRIM.key,
                         CaptureSettings.SYSTEM_SCREENSHOT_STANDBY.key,
                         CaptureSettings.SKIP_SCREENSHOT_TOOLBAR_ANALYSIS.key,
                         CaptureSettings.SCREENSHOT_ANALYSIS_CPU_LIMIT.key,

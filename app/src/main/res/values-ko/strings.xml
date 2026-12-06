@@ -96,6 +96,8 @@
   <string name="hide_game_screenshot_toolbar_detail">게임 중에 스크린샷을 찍으면 화면 하단의 도구 모음을 숨기고 이미지는 평소처럼 저장합니다.</string>
   <string name="samsung_capture_standby">Samsung 캡처 대기 유지</string>
   <string name="samsung_capture_standby_detail">Samsung 캡처를 메모리에 유지하여 스크린샷 촬영 시 시작 부하를 줄입니다. 켜져 있는 동안 메모리 사용량이 늘어납니다.</string>
+  <string name="samsung_capture_idle_trim">대기 중인 Samsung 캡처의 GPU 메모리 해제</string>
+  <string name="samsung_capture_idle_trim_detail">대기 상태를 유지하면서 스크린샷 도구 모음이 닫힌 뒤 잠시 후 사용하지 않는 GPU 및 그래픽 캐시를 해제합니다.</string>
   <string name="secure_screenshot">스크린샷 제한 해제</string>
   <string name="secure_screenshot_detail">Samsung 스크린샷으로 FLAG_SECURE 창을 캡처합니다. 녹화 설정과 독립적입니다. 보호된 동영상은 검게 표시될 수 있습니다. 기본값은 꺼짐입니다.</string>
   <string name="secure_recording">녹화 제한 해제</string>

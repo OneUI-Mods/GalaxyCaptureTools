@@ -18,6 +18,12 @@ object CaptureSettings {
         R.string.samsung_capture_standby_detail,
         false,
     )
+    val SAMSUNG_CAPTURE_IDLE_TRIM = Toggle(
+        "samsung_capture_idle_trim",
+        R.string.samsung_capture_idle_trim,
+        R.string.samsung_capture_idle_trim_detail,
+        true,
+    )
     val SYSTEM_SCREENSHOT_STANDBY = Toggle(
         "system_screenshot_standby",
         R.string.system_screenshot_standby,
@@ -125,6 +131,7 @@ object CaptureSettings {
             ),
             HIDE_GAME_SCREENSHOT_TOOLBAR,
             SAMSUNG_CAPTURE_STANDBY,
+            SAMSUNG_CAPTURE_IDLE_TRIM,
             SYSTEM_SCREENSHOT_STANDBY,
             SKIP_SCREENSHOT_TOOLBAR_ANALYSIS,
             SCREENSHOT_ANALYSIS_CPU_LIMIT,
