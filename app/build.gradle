@@ -13,8 +13,8 @@ android {
         applicationId 'net.ryuya_dev.galaxycapture'
         minSdk 35
         targetSdk 37
-        versionCode 68
-        versionName '0.4.44'
+        versionCode 69
+        versionName '0.4.45'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
 
