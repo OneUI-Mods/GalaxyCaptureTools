@@ -13,8 +13,8 @@ android {
         applicationId 'net.ryuya_dev.galaxycapture'
         minSdk 35
         targetSdk 37
-        versionCode 67
-        versionName '0.4.43'
+        versionCode 68
+        versionName '0.4.44'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
 
@@ -27,6 +27,14 @@ android {
 
     buildFeatures {
         buildConfig true
+    }
+
+    buildTypes {
+        release {
+            debuggable false
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
     }
 }
 
