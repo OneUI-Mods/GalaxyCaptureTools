@@ -16,8 +16,7 @@ object Android16Hooks {
         device: String?,
         display: String?,
     ): Boolean {
-        return sdk == 36 &&
-            "samsung".equals(manufacturer, ignoreCase = true) &&
-            Android16Hooks.BUILD == display
+        // ビルド番号縛りは廃止し、Samsung 製の Android 16 端末と各機能の契約検証で判定する。
+        return sdk == 36 && "samsung".equals(manufacturer, ignoreCase = true)
     }
 }

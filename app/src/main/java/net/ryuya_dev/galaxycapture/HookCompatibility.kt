@@ -42,9 +42,9 @@ object HookCompatibility {
 
     @JvmStatic
     fun platform(sdk: Int): HookCompatibility.Platform {
-        return when (sdk) {
-            36 -> HookCompatibility.Platform.ANDROID_16
-            37 -> HookCompatibility.Platform.ANDROID_17
+        return when {
+            sdk == 36 -> HookCompatibility.Platform.ANDROID_16
+            sdk >= 37 -> HookCompatibility.Platform.ANDROID_17
             else -> HookCompatibility.Platform.UNSUPPORTED
         }
     }

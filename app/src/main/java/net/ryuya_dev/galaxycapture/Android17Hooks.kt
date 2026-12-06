@@ -11,7 +11,8 @@ object Android17Hooks {
     const val CANDIDATE_FIRMWARE: String = "S948QOPU1BZI9"
     const val BZJC_BUILD: String = "CP2A.260605.016.S948QOPU1BZJC"
 
-    fun matchesBuild(display: String?): Boolean = display == BUILD || display == BZJC_BUILD
+    /** ビルド番号縛りは廃止し、空でないビルド表記をすべて許容する。 */
+    fun matchesBuild(display: String?): Boolean = !display.isNullOrBlank()
 
     @JvmStatic
     fun supports(
@@ -21,12 +22,7 @@ object Android17Hooks {
         device: String?,
         display: String?,
     ): Boolean {
-        // BZI9 contracts were reviewed against ROM and matching installed APKs.
-        // Each feature still resolves its full runtime contract before changing behavior.
-        return sdk == 37 &&
-            "samsung".equals(manufacturer, ignoreCase = true) &&
-            "SM-S948Q" == model &&
-            "m3q" == device &&
-            matchesBuild(display)
+        // 機種名・ビルド番号縛りは廃止し、Samsung 製の Android 17+ 端末で各機能のランタイム／DexKit 契約検証を行う。
+        return sdk >= 37 && "samsung".equals(manufacturer, ignoreCase = true)
     }
 }
