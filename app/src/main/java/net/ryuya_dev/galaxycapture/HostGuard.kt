@@ -42,7 +42,12 @@ class HostGuard(context: Context, host: String) {
             }
             val now = System.currentTimeMillis()
             val pid = Process.myPid()
-            RestartLedger.observe(state, now, pid)
+            val currentHostVersion =
+                if (host == "framework") 0L
+                else runCatching {
+                    context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
+                }.getOrDefault(0L)
+            RestartLedger.observe(state, now, pid, BuildConfig.VERSION_CODE, currentHostVersion)
             blocked = state.getProperty("blocked", "false").toBoolean()
             save()
         } catch (error: Throwable) {

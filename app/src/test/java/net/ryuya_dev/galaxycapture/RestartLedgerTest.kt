@@ -73,6 +73,26 @@ open class RestartLedgerTest {
         assertEquals("1", p.getProperty("count"))
     }
 
+    @Test
+    open fun versionChangeResetsBlockedState() {
+        val p = Properties()
+        p.setProperty("blocked", "true")
+        p.setProperty("count", "3")
+        p.setProperty("module_version", "70")
+        p.setProperty("host_version", "100")
+        RestartLedger.observe(p, 5000, 10, currentModuleVersion = 71, currentHostVersion = 100)
+        assertFalse(p.getProperty("blocked", "false").toBoolean())
+        assertEquals("0", p.getProperty("count"))
+        assertEquals("71", p.getProperty("module_version"))
+
+        p.setProperty("blocked", "true")
+        p.setProperty("count", "3")
+        RestartLedger.observe(p, 6000, 11, currentModuleVersion = 71, currentHostVersion = 101)
+        assertFalse(p.getProperty("blocked", "false").toBoolean())
+        assertEquals("0", p.getProperty("count"))
+        assertEquals("101", p.getProperty("host_version"))
+    }
+
     companion object {
         @JvmStatic
         private fun arm(p: Properties, pid: Int, now: Long) {
