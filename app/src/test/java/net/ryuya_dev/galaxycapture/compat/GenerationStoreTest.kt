@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.*
 import org.junit.Test
 
+/** [GenerationStore] の永続化・リトライ上限・ネイティブ失敗非固定・旧世代掃除を検証するテスト。 */
 class GenerationStoreTest {
     private fun temporary(test: (File) -> Unit) {
         val dir = Files.createTempDirectory("oneui-discovery-test").toFile()
@@ -47,30 +48,51 @@ class GenerationStoreTest {
     }
 
     @Test
-    fun failedAndNativeUnavailableResultsAreTerminal() = temporary { dir ->
+    fun failedIsTerminalWhileNativeUnavailableRemainsRecoverable() = temporary { dir ->
         val store = GenerationStore(dir)
         assertEquals(
             "failed",
             store.readOrExplore("failure") { throw IllegalStateException() }.state,
         )
         assertEquals("failed", store.readOrExplore("failure") { error("must not retry") }.state)
+
+        // 一時的な LinkageError は永久固定されず、次回試行で回復できること
         assertEquals(
             "native-unavailable",
-            store.readOrExplore("native") { throw UnsatisfiedLinkError() }.state,
+            store.readOrExplore("native") { throw UnsatisfiedLinkError("temp") }.state,
         )
-        assertEquals(
-            "native-unavailable",
-            store.readOrExplore("native") { error("must not retry") }.state,
-        )
+        assertNull(store.readExisting("native"))
+        val recovered = store.readOrExplore("native") { mapOf("C:a" to "b") }
+        assertEquals("ready", recovered.state)
+        assertEquals("b", recovered.bindings["C:a"])
     }
 
     @Test
-    fun interruptionClaimPreventsCrashLoop() = temporary { dir ->
+    fun interruptionRetriesUpToMaxAttemptsThenStopsAndRecoversOnClear() = temporary { dir ->
         val store = GenerationStore(dir)
-        try {
-            store.readOrExplore("v1") { throw AssertionError("simulated abrupt termination") }
-        } catch (_: AssertionError) {}
+        repeat(GenerationStore.MAX_RETRY_ATTEMPTS) {
+            try {
+                store.readOrExplore("v1") { throw AssertionError("simulated abrupt termination") }
+                fail("AssertionError が送出されるべき")
+            } catch (_: AssertionError) {}
+        }
+        // 上限回数に達したらそれ以上再探索しないこと
         assertEquals("interrupted", store.readOrExplore("v1") { error("must not retry") }.state)
+        assertEquals("interrupted", store.readExisting("v1")?.state)
+
+        // 1〜2 回の中断なら次回の成功で回復できること
+        try {
+            store.readOrExplore("v2") { throw AssertionError("transient kill") }
+        } catch (_: AssertionError) {}
+        assertNull(store.readExisting("v2"))
+        val recovered = store.readOrExplore("v2") { mapOf("ok" to "yes") }
+        assertEquals("ready", recovered.state)
+        assertEquals("yes", recovered.bindings["ok"])
+
+        // clear() により上限到達済みの v1 も回復できること
+        store.clear()
+        val afterClear = store.readOrExplore("v1") { mapOf("restored" to "true") }
+        assertEquals("ready", afterClear.state)
     }
 
     @Test
@@ -79,6 +101,22 @@ class GenerationStoreTest {
         store.readOrExplore("v1") { emptyMap() }
         File(dir, GenerationStore.digest("v1") + ".bin").writeBytes(byteArrayOf(0, 1))
         assertEquals("corrupt", store.readOrExplore("v1") { error("must not retry") }.state)
+    }
+
+    @Test
+    fun pruneExceptRemovesStaleGenerationFiles() = temporary { dir ->
+        val store = GenerationStore(dir)
+        store.readOrExplore("old-gen") { mapOf("a" to "1") }
+        store.readOrExplore("new-gen") { mapOf("a" to "2") }
+        val keepDigest = GenerationStore.digest("new-gen")
+        val oldDigest = GenerationStore.digest("old-gen")
+        assertTrue(File(dir, "$oldDigest.bin").exists())
+        assertTrue(File(dir, "$keepDigest.bin").exists())
+
+        store.pruneExcept(setOf(keepDigest))
+        assertFalse(File(dir, "$oldDigest.bin").exists())
+        assertFalse(File(dir, "$oldDigest.lock").exists())
+        assertTrue(File(dir, "$keepDigest.bin").exists())
     }
 
     @Test

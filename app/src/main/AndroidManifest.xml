@@ -42,9 +42,6 @@
         <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
       </intent-filter>
     </receiver>
-          <provider android:name="net.ryuya_dev.galaxycapture.compat.DexKitProvider" android:authorities="${applicationId}.dexkit" android:exported="true" />
-        <receiver android:name="net.ryuya_dev.galaxycapture.compat.DexKitPackageReceiver" android:exported="false">
-            <intent-filter><action android:name="android.intent.action.PACKAGE_REPLACED"/><action android:name="android.intent.action.PACKAGE_ADDED"/><data android:scheme="package"/></intent-filter>
-        </receiver>
-    </application>
+    <provider android:name="net.ryuya_dev.galaxycapture.compat.DexKitProvider" android:authorities="${applicationId}.dexkit" android:exported="true" />
+  </application>
 </manifest>

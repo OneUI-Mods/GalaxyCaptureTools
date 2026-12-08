@@ -149,8 +149,9 @@ internal class SystemScreenshotStandby private constructor(private val runtime: 
         private const val SET_PROCESS_LIMIT = "android.permission.SET_PROCESS_LIMIT"
         private val SCREENSHOT_SERVICE = ComponentName(SYSTEM_UI, "$SYSTEM_UI.screenshot.TakeScreenshotService")
 
+        /** 対象プロセス名と Android 17+ の契約により専用スクリーンショットプロセスを判定する。 */
         fun isDedicatedScreenshotProcess(): Boolean =
-            Build.VERSION.SDK_INT == 37 && Build.MANUFACTURER.equals("samsung", ignoreCase = true) &&
+            Build.VERSION.SDK_INT >= 37 &&
                 Application.getProcessName() == SCREENSHOT_PROCESS
 
         fun install(runtime: HookRuntime) {

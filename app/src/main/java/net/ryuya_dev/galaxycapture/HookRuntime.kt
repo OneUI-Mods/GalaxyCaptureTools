@@ -22,6 +22,7 @@ class HookRuntime(c: Context, host: String?, configureSymbols: Boolean = true) {
     @JvmField val context: Context
     @JvmField val worker: Handler
     @JvmField val guard: HostGuard
+    private val hostName: String = requireNotNull(host)
     @JvmField @Volatile var options: Options? = Options.OFF
     @JvmField @Volatile var frameworkReady: Boolean = false
     private val optionListeners: MutableList<Runnable?> = CopyOnWriteArrayList<Runnable?>()
@@ -157,7 +158,8 @@ class HookRuntime(c: Context, host: String?, configureSymbols: Boolean = true) {
         worker.post(
             Runnable {
                 try {
-                    context.getContentResolver().call(ConfigProvider.URI!!, "status", value, null)
+                    val extras = android.os.Bundle().apply { putString("host", hostName) }
+                    context.getContentResolver().call(ConfigProvider.URI!!, "status", value, extras)
                 } catch (ignored: Throwable) {}
             },
         )

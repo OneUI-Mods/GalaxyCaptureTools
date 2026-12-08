@@ -96,11 +96,13 @@ class ConfigProvider : ContentProvider() {
             return Bundle.EMPTY
         }
         if (method == "status" && host && arg != null) {
-            val hostName: String? =
-                if (uid == 1000) "framework"
-                else if (Arrays.asList<String?>(*packages).contains("com.android.systemui"))
-                    "systemui"
-                else "samsung"
+            val hostName =
+                StatusHostResolver.resolveStatusHost(
+                    uid = uid,
+                    callingPackage = callingPackage,
+                    packagesForUid = packages,
+                    requestedHost = data?.getString("host"),
+                ) ?: throw SecurityException("Unsupported status host")
             c.getSharedPreferences("status", 0)
                 .edit()
                 .putString(hostName, arg.substring(0, min(1500, arg.length)))
@@ -148,5 +150,63 @@ class ConfigProvider : ContentProvider() {
     companion object {
         @JvmField val URI: Uri? = Uri.parse("content://net.ryuya_dev.galaxycapture.config")
         const val PERMISSION: String = "net.ryuya_dev.galaxycapture.permission.CONFIG"
+    }
+}
+
+/**
+ * ステータス通知の呼び出し元 UID・callingPackage・UID 所属パッケージ・明示ホスト引数を照合し、
+ * 記録先ホスト名 (`"framework"`, `"systemui"`, `"samsung"`) を厳密に決定する。
+ *
+ * One UI では `com.android.systemui` も UID 1000 で動作するため、
+ * `uid == 1000` のみで `"framework"` と誤認しないよう分離する。
+ */
+internal object StatusHostResolver {
+    private const val SYSTEM_UI_PACKAGE: String = "com.android.systemui"
+    private const val SMART_CAPTURE_PACKAGE: String = "com.samsung.android.app.smartcapture"
+    private const val FRAMEWORK_PACKAGE: String = "android"
+
+    fun resolveStatusHost(
+        uid: Int,
+        callingPackage: String?,
+        packagesForUid: Array<String>?,
+        requestedHost: String?,
+    ): String? {
+        val pkgSet = packagesForUid.orEmpty().toSet()
+        val hasSystemUi = SYSTEM_UI_PACKAGE in pkgSet || callingPackage == SYSTEM_UI_PACKAGE
+        val hasSmartCapture = SMART_CAPTURE_PACKAGE in pkgSet || callingPackage == SMART_CAPTURE_PACKAGE
+
+        if (!requestedHost.isNullOrEmpty()) {
+            return when (requestedHost) {
+                "framework" ->
+                    if (uid == 1000 && callingPackage != SYSTEM_UI_PACKAGE && callingPackage != SMART_CAPTURE_PACKAGE) {
+                        "framework"
+                    } else {
+                        null
+                    }
+                "systemui" ->
+                    if (hasSystemUi && (callingPackage == null || callingPackage == SYSTEM_UI_PACKAGE)) {
+                        "systemui"
+                    } else {
+                        null
+                    }
+                "samsung" ->
+                    if (hasSmartCapture && (callingPackage == null || callingPackage == SMART_CAPTURE_PACKAGE)) {
+                        "samsung"
+                    } else {
+                        null
+                    }
+                else -> null
+            }
+        }
+
+        return when {
+            callingPackage == SYSTEM_UI_PACKAGE && hasSystemUi -> "systemui"
+            callingPackage == SMART_CAPTURE_PACKAGE && hasSmartCapture -> "samsung"
+            callingPackage == FRAMEWORK_PACKAGE && uid == 1000 -> "framework"
+            uid == 1000 -> "framework"
+            SYSTEM_UI_PACKAGE in pkgSet -> "systemui"
+            SMART_CAPTURE_PACKAGE in pkgSet -> "samsung"
+            else -> null
+        }
     }
 }

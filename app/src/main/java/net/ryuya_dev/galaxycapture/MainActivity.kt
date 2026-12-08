@@ -1,9 +1,11 @@
 package net.ryuya_dev.galaxycapture
 
+import android.annotation.SuppressLint
 import android.content.DialogInterface
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.SharedPreferences.OnSharedPreferenceChangeListener
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -143,10 +145,16 @@ class MainActivity : AppCompatActivity() {
                         android.content.DialogInterface.OnClickListener {
                             _: android.content.DialogInterface?,
                             w: Int ->
-                            getSharedPreferences("config", 0)
-                                .edit()
-                                .putString("reset", UUID.randomUUID().toString())
-                                .apply()
+                            // リセットトークンはホストへ通知する前にディスクへ同期永続化する。
+                            persistResetToken()
+                            runCatching {
+                                contentResolver.call(
+                                    Uri.parse("content://$packageName.dexkit/ready"),
+                                    "reset",
+                                    null,
+                                    null,
+                                )
+                            }
                             notifyConfig()
                             showStatus()
                         },
@@ -630,6 +638,14 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (status != null) showStatus()
+    }
+
+    @SuppressLint("ApplySharedPref")
+    private fun persistResetToken() {
+        getSharedPreferences("config", 0)
+            .edit()
+            .putString("reset", UUID.randomUUID().toString())
+            .commit()
     }
 
     private fun dp(n: Int): Int {

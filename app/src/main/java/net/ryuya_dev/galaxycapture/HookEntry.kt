@@ -8,6 +8,7 @@ import android.os.Looper
 import android.os.Process
 import io.github.libxposed.api.XposedModuleInterface.HotReloadedParam
 import io.github.libxposed.api.XposedModuleInterface.HotReloadingParam
+import net.ryuya_dev.galaxycapture.compat.DexRuntimeCache
 import net.ryuya_dev.galaxycapture.compat.DexSymbols
 import net.ryuya_dev.galaxycapture.hook.HookCallback
 import net.ryuya_dev.galaxycapture.hook.HookCallback.MethodHookParam
@@ -36,6 +37,7 @@ class HookEntry : XposedModule() {
 
     override fun onModuleLoaded(p: ModuleLoadedParam) {
         Hooks.attach(this)
+        DexRuntimeCache.configureModule(moduleApplicationInfo)
         systemServer = p.isSystemServer
     }
 
@@ -349,8 +351,8 @@ class HookEntry : XposedModule() {
     private fun loadPackage(packageName: String, classLoader: ClassLoader?, systemServer: Boolean) {
         val reviewed = HookCompatibility.isCurrentSupported()
         val olderSamsung = !systemServer && olderSamsungProcess(packageName, Application.getProcessName())
-        if (!olderSamsung && !reviewed && (systemServer || Build.VERSION.SDK_INT != 37 ||
-                !Build.MANUFACTURER.equals("samsung", ignoreCase = true))) return
+        // メーカー名縛りは撤廃し、SDK バージョンと対象パッケージ・クラス契約の一致で判定する。
+        if (!olderSamsung && !reviewed && (systemServer || Build.VERSION.SDK_INT < 37)) return
         try {
             if (systemServer) {
                 val loader = requireNotNull(classLoader)
@@ -455,7 +457,6 @@ class HookEntry : XposedModule() {
     }
     private fun olderSamsungProcess(packageName: String, process: String): Boolean =
         packageName == SAMSUNG_CAPTURE && (process == SAMSUNG_CAPTURE || process == SETTINGS) &&
-            Build.MANUFACTURER.equals("samsung", ignoreCase = true) &&
             HookCompatibility.usesScreenshotCompatibility()
 
     private fun installOlderSamsungHost(context: Context, loader: ClassLoader) {

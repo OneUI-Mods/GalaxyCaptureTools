@@ -123,7 +123,7 @@ object DexSymbols {
         fun read(): Boolean =
             try {
                 val result =
-                    context.contentResolver.call(uri, "bindings", context.packageName, null)
+                    DexRuntimeCache.callUnstable(context, uri, "bindings", context.packageName, null)
                 if (result?.getInt("moduleVersion") != BuildConfig.VERSION_CODE ||
                     !result.getBoolean("ready")
                 ) false
