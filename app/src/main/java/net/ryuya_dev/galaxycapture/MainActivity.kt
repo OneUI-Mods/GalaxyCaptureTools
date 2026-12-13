@@ -178,6 +178,7 @@ class MainActivity : AppCompatActivity() {
         intro.setTextSize(16f)
         intro.setPadding(0, dp(16), 0, dp(24))
         information.addView(intro)
+        addMaterialYouCard(information)
         val notice = MaterialButton(ContextThemeWrapper(this, R.style.TonalActionTheme))
         notice.setText(R.string.licenses)
         notice.setOnClickListener(

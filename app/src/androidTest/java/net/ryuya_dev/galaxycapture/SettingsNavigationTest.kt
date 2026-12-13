@@ -7,6 +7,7 @@ import android.widget.*
 import androidx.core.widget.NestedScrollView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.materialswitch.MaterialSwitch
 import kotlin.jvm.JvmStatic
 import org.junit.Assert.*
@@ -114,65 +115,50 @@ open class SettingsNavigationTest {
 
     @Test
     open fun licenseSearchDetailsAndBackKeepTheQueryAndLicensePosition() {
-        val scroll = intArrayOf(0)
+        fun visibleRows(activity: LicensesActivity): List<View> {
+            val list: LinearLayout = activity.findViewById(R.id.license_list)
+            return (0 until list.childCount).flatMap { index ->
+                val rows = list.getChildAt(index).findViewById<LinearLayout>(R.id.section_rows)
+                (0 until rows.childCount).map { rows.getChildAt(it) }
+                    .filter { it.visibility == View.VISIBLE && it.isClickable }
+            }
+        }
+
+        var offset = 0
         ActivityScenario.launch(LicensesActivity::class.java).use { screen ->
+            screen.onActivity { activity ->
+                activity.findViewById<EditText>(R.id.license_search).setText("material")
+                visibleRows(activity).single().performClick()
+                val license = activity.findViewById<TextView>(R.id.license_text)
+                assertTrue(license.text.contains("TERMS AND CONDITIONS"))
+            }
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-            screen.onActivity({ a ->
-                val search: com.google.android.material.textfield.TextInputEditText =
-                    a.findViewById(R.id.license_search)
-                search.setText("material")
-                val list: ListView = a.findViewById(R.id.license_list)
-                assertEquals(1, list.getAdapter().getCount())
-            })
-            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-            screen.onActivity({ a ->
-                val list: ListView = a.findViewById(R.id.license_list)
-                assertNotNull(list.getChildAt(0))
-                list.getChildAt(0).performClick()
-                val license: TextView = a.findViewById(R.id.license_text)
-                assertTrue(license.getText().toString().contains("TERMS AND CONDITIONS"))
-            })
-            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-            screen.onActivity({ a ->
-                val page =
-                    SettingsNavigationTest.shown(
-                        a.getWindow().getDecorView(),
-                        NestedScrollView::class.java,
-                    )
-                page!!.scrollTo(0, 100000)
-                scroll[0] = page!!.getScrollY()
-                assertTrue(scroll[0] > 0)
-                val tabs: com.google.android.material.tabs.TabLayout =
-                    a.findViewById(R.id.settings_tabs)
-                assertEquals(2, tabs.getTabCount())
-                tabs.getTabAt(1)!!.select()
-            })
+            screen.onActivity { activity ->
+                val page = activity.findViewById<NestedScrollView>(R.id.license_reader)
+                page.scrollTo(0, 100000)
+                offset = page.scrollY
+                assertTrue(offset > 0)
+                val tabs = activity.findViewById<MaterialButtonToggleGroup>(R.id.reader_tabs)
+                assertEquals(2, tabs.childCount)
+                tabs.check(R.id.reader_notice)
+            }
             screen.recreate()
-            screen.onActivity({ a ->
-                val tabs: com.google.android.material.tabs.TabLayout =
-                    a.findViewById(R.id.settings_tabs)
-                assertEquals(1, tabs.getSelectedTabPosition())
-                tabs.getTabAt(0)!!.select()
-            })
+            screen.onActivity { activity ->
+                val tabs = activity.findViewById<MaterialButtonToggleGroup>(R.id.reader_tabs)
+                assertEquals(R.id.reader_notice, tabs.checkedButtonId)
+                tabs.check(R.id.reader_license)
+            }
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-            screen.onActivity({ a ->
-                assertEquals(
-                    scroll[0],
-                    SettingsNavigationTest.shown(
-                            a.getWindow().getDecorView(),
-                            NestedScrollView::class.java,
-                        )!!
-                        .getScrollY(),
-                )
-                a.onBackPressedDispatcher.onBackPressed()
-                val search: com.google.android.material.textfield.TextInputEditText =
-                    a.findViewById(R.id.license_search)
-                assertEquals("material", search.getText().toString())
-                val list: ListView = a.findViewById(R.id.license_list)
-                assertEquals(1, list.getAdapter().getCount())
+            screen.onActivity { activity ->
+                assertEquals(offset, activity.findViewById<NestedScrollView>(R.id.license_reader).scrollY)
+                activity.onBackPressedDispatcher.onBackPressed()
+                val search = activity.findViewById<EditText>(R.id.license_search)
+                assertEquals("material", search.text.toString())
+                assertEquals(1, visibleRows(activity).size)
                 search.setText("no-such-library-829403")
-                assertEquals(0, list.getAdapter().getCount())
-            })
+                assertTrue(visibleRows(activity).isEmpty())
+                assertTrue(activity.findViewById<View>(R.id.license_empty).isShown)
+            }
         }
     }
 
