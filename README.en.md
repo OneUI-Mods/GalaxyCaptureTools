@@ -1,77 +1,116 @@
 # Galaxy Capture Tools
 
-Installation requires Android 15 (API 35) or later.
+[日本語](README.md) · [English](README.en.md)
 
-[日本語](README.md) · English
+Galaxy Capture Tools is an experimental Vector module that extends screen recording and screenshots on stock Android and Samsung devices.
 
-An experimental Vector module extending Android's stock and Samsung screen-recording and screenshot features.
-
-## Automatic startup after boot
-
-Automatic startup after device boot can be switched on or off in settings. The default is on when no choice has been saved; an existing off choice is preserved. Startup only restores configured behavior and does not override feature switches, permissions, or lock-state restrictions. The switch is in the About tab. Turning it off keeps on-demand setup available when a supported app opens. Settings preparation waits for the first unlock and adds no resident service or polling.
-
-## First unlock after boot
-
-Hook initialization that needs settings or cached discovery results waits for the first user unlock after boot. A later ordinary screen lock does not repeat initialization. Existing screen-off power-saving and security behavior is preserved. Unlock delivery is event-driven, with no polling or new resident service.
+**v0.4.52** (versionCode 76) · Android 15 (API 35) or later · 64-bit ARM (`arm64-v8a`) only
 
 ## Features
 
-- Keep the output dimensions chosen at recording start and rotate captured content by 90 degrees as the device rotates, reducing black bars.
-- Optionally ignore 180-degree orientation changes, independently of black-bar correction.
-- Select an app or window from Samsung's **Area to record**, with a dedicated recent-app/list/search screen.
-- Optionally lock capture to the selected main window.
-- For app capture, choose audio from only that app or the whole device.
-- Optionally include call playback in internal audio. Shared by Samsung and stock Android recording; defaults OFF.
-- Media-plus-microphone recording, the speaker-mode microphone-priority branch, and Samsung recording-volume controls.
-- Separately adjust the recording toolbar, countdown, and duplicate right-side mirroring icon.
-- Starting with 0.4.15, [Galaxy Glass Tools](https://github.com/OneUI-Mods/GalaxyGlassTools) manages the glass appearance of Samsung's capture UI and imports the existing glass preference once.
-- Move Samsung's recording indicator to the right while preserving its tap-to-stop action. Portrait-oriented; defaults OFF.
-- Mitigate control overlays appearing during rotation or repeated screenshots.
-- Separate screenshot and screen-recording restriction overrides, both OFF by default.
-- Hide the screenshot toolbar in games, skip automatic post-screenshot analysis, and keep Samsung Capture or SystemUI screenshot handling ready in memory. When Samsung Capture standby is active, an option is available to release GPU and graphics caches shortly after the screenshot toolbar closes.
-- Synchronize the companion app with **Custom settings** inside Samsung Capture settings.
+### Recording area and rotation
+
+- Keep the initial video dimensions and rotate the captured image by 90 degrees as the device rotates to reduce black bars.
+- Ignore 180-degree orientation changes independently of black-bar correction.
+- Choose an app or window from Samsung’s **Area to record** using the dedicated picker with recent apps, a full list, and search.
+- Optionally lock recording to the selected main window.
+
+### Audio
+
+- When recording an app, capture audio from that app alone or from the whole device.
+- Optionally include call playback in internal audio on both stock Android and Samsung recorders. This is off by default.
+- Record media and microphone audio together or prioritize the microphone when using the speaker. You can also adjust recording volume in Samsung Capture.
+
+### Capture controls and screenshots
+
+- Adjust the recording toolbar, countdown, and duplicate mirroring icon on the right independently.
+- Move Samsung’s recording indicator to the right and still tap it to stop recording. This option is designed for portrait mode and is off by default.
+- Reduce the appearance of capture controls in recordings during rotation and in consecutive screenshots.
+- Configure screenshot and screen recording restriction overrides separately. Both are off by default.
+- Hide the screenshot toolbar in games or skip automatic analysis immediately after taking a screenshot.
+- Keep Samsung Capture or SystemUI’s screenshot process ready in memory to reduce startup work when taking a screenshot. Standby uses additional RAM.
+- Automatically release unused GPU and graphics caches while keeping Samsung Capture in standby. When enabled, the cleanup routine identified by DexKit runs shortly after the toolbar closes.
+- Changes sync between the app and Samsung Capture’s **Custom settings**.
+
+Since v0.4.15, [Galaxy Glass Tools](https://github.com/OneUI-Mods/GalaxyGlassTools) manages the glass effect for capture controls. It imports your previous glass settings once.
 
 ## Requirements
 
-On Galaxy devices running Android 15 and 16, you can hide the screenshot toolbar in games and skip its automatic analysis on compatible Samsung Capture versions; on Android 16, screen-recording features are also available where the required runtime structure matches. Enable the relevant target apps in Vector.
+Installation requires a 64-bit ARM device running Android 15 (minSdk 35) or later. The app targets Android 17 (targetSdk 37). The module requires a supported root environment and Vector with libxposed API 102 support.
 
-On Galaxy devices running Android 17 / One UI 9 or later, hooks are not restricted to hardcoded device models or build numbers; each feature applies when the required structure matches in SystemUI, Samsung Capture, or the system framework. A supported root environment and Vector with libxposed API 102 are required. See [compatibility information (Japanese)](docs/compatibility/android17.md) for verified environments.
+- **Galaxy devices on Android 15 and 16** can hide the screenshot toolbar in games and skip automatic analysis on compatible Samsung Capture versions. Android 16 also supports screen recording features where the required internal structure matches.
+- On **Galaxy devices running Android 17 / One UI 9 or later**, the module applies each feature when the relevant structures in SystemUI, Samsung Capture, and the system framework match. There is no fixed list of models or build numbers. See the [Android 17 compatibility notes (Japanese)](docs/compatibility/android17.md) for verification details.
 
 ## Installation and use
 
-1. Install the signed release APK from [Releases](https://github.com/OneUI-Mods/GalaxyCaptureTools/releases). Updates to the same package can be installed in place.
-2. Enable the module in Vector and select Android System, SystemUI, and Samsung Capture. For screenshot features on Android 15 and 16, select Samsung Capture. Initial loading of system-side hooks requires restarting the system.
-3. Enable the master switch and select the individual features you want. With the master switch OFF, all extensions stop while individual settings remain saved.
-4. Settings apply to the next recording or screenshot. Make a short video/audio test before an important recording.
+1. Install the signed release APK from [OneUI Mods Manager](https://github.com/OneUI-Mods/OneUIModsManager) or [GitHub Releases](https://github.com/OneUI-Mods/GalaxyCaptureTools/releases). Updates to the same package can be installed in place.
+2. Enable the module in Vector and select Android System, SystemUI, and Samsung Capture. For screenshot features alone on Android 15 or 16, select Samsung Capture.
+3. Perform a soft reboot to load the module into the system framework for the first time.
+4. Turn on the master switch in the app and select the features you want. Settings apply to the next recording or screenshot. Check video and audio with a short test before an important recording.
 
-The app has **Shared**, **Galaxy**, **Status**, and **About** sections. Shared settings apply to both stock Android and Galaxy recording; Galaxy settings are specific to Samsung Capture. In system Settings, open **Advanced features → Screenshots and screen recordings → Custom settings**.
+In Samsung’s Settings app, you can also open **Advanced features → Screenshots and screen recordings → Custom settings**.
 
-## Limitations and disabling
+### Tabs and appearance
 
-Rotation correction is not applied to Samsung's **Part of screen** mode. Aspect-ratio changes unrelated to rotation may retain empty space to avoid cropping content. Leaving a locked capture window produces black or the preceding frame rather than exposing another app. Associated menus and popups may still appear.
+- **Shared** contains settings for both stock Android and Galaxy capture.
+- **Galaxy** contains settings specific to Samsung Capture.
+- **Status** shows the load status of each target and lets you reset crash protection.
+- **About** lets you check the app version, toggle automatic startup and Material You, and view licenses.
 
-Toggle **Shared → Audio and status bar → Include call audio in internal audio**, or the synchronized switch under Samsung Capture's **Custom settings → Audio**. When ON, playback classified as call audio is included; when OFF, it is excluded from internal capture. It defaults OFF and applies from the next recording. Selected-app audio scope and microphone mode are preserved. Call-audio capture remains experimental and behavior may vary depending on the app and audio route.
+In screenshot-only mode, the **Shared** tab and the automatic startup switch are hidden.
 
-Cellular calls, Bluetooth routes, and apps with custom call-audio paths may not be captured. Audio classified as ordinary media, or sound picked up acoustically by the microphone from the speaker, is not excluded solely by turning call-audio capture OFF.
+The app uses Material 3 colors throughout in light and dark modes. On supported devices, turn on **About → Material You** to match the app’s dynamic colors to your wallpaper. The default blue theme applies when the switch is off or the device does not support dynamic colors.
 
-Selected-app audio still follows the app's playback-capture restrictions. Some DRM-protected rendering may remain black even with a restriction override enabled. Recording-volume controls affect capture, not the device's playback volume.
+Open **About → Open-source licenses** to view licenses in full screen. **This app** shows the app’s MIT license, and **Open-source libraries** lists licenses for its dependencies. You can search the list and copy license text.
 
-Turn the master switch OFF to stop the extensions. For complete removal, disable the module in Vector and reload target processes. If crash protection activates, resolve the cause before resetting it; updating the module or target app also resets the protection state automatically.
+The five supported interface languages are English (`en`), Japanese (`ja`), Korean (`ko`), Simplified Chinese (`zh-rCN`), and Traditional Chinese (`zh-rTW`).
 
-## Development and licenses
+## Automatic startup after boot
 
-Build instructions, architecture, and verification are in the [developer guide (Japanese)](docs/development.md). Report problems through [Issues](https://github.com/OneUI-Mods/GalaxyCaptureTools/issues), including device, OS and target-app versions, and reproduction steps.
+Use **About → Start automatically after device boot**. The switch defaults to on if you have never set it. A saved off setting is preserved. Startup restores only the features you selected and leaves the master switch, permissions, and lock-screen restrictions unchanged. With startup off, supported apps can still load settings when opened.
 
-See [LICENSE](LICENSE) for the app's license and the in-app or bundled notices for dependencies. This is not an official Samsung app.
+## First unlock after boot
 
-[OneUI Mods app catalog](https://github.com/OneUI-Mods)
-
-## String compatibility
-
-Certain whitespace in capture-target search now follows the previous behavior again. License search uses the same matching rules.
+Settings preparation and initialization of hooks that use settings or saved discovery results wait for the first unlock after boot. The app listens for the system unlock event without polling or adding a resident service. Locking the screen again does not repeat initialization. Existing screen-off power-saving and security behavior is preserved.
 
 ## Compatibility after updates
 
-After a target-app update, open this module once to complete preparation, then reopen the target. Discovery results are stored in this module's own internal app data and reused while unchanged. No other OneUI Mods app is required. Features stop applying when a unique compatible target cannot be confirmed. Compatibility with every OS or app update is not guaranteed.
+After updating a target app, open Galaxy Capture Tools once, let preparation finish, then reopen the target app. No other OneUI Mods app is required.
 
-[Build environment / ビルド環境](docs/build-environment.md)
+DexKit 2.3.0 dynamically identifies where to apply each feature. Galaxy Capture Tools stores discovery results separately for each target app and reuses them while the target remains unchanged. A feature is skipped if its target cannot be identified uniquely. Compatibility with every OS or app update is not guaranteed.
+
+## Stability and performance
+
+- A review of DexKit discovery and crash protection (HostGuard) improved error handling across discovery cache generations, runtime caches, native library loading, and the settings provider.
+- Optimizations to frequently executed code on SystemUI’s main thread reduce unnecessary resource lookups during recording.
+- The release APK includes only `arm64-v8a` native libraries. The build uses R8 to shrink code and resources (`minifyEnabled` and `shrinkResources`), limits translations to the five supported locales with `localeFilters`, and excludes unnecessary metadata. Together these changes reduce APK size and DEX memory use in target processes.
+
+## Limitations
+
+### Recording area and video
+
+Rotation correction does not apply to Samsung’s **Part of screen** mode. Changes in aspect ratio unrelated to rotation may leave empty space to avoid cropping. When you leave a locked window, the recording shows black or the last frame to avoid displaying another app. Associated menus and popups may still appear.
+
+Some DRM-protected content may still appear black even with a restriction override enabled.
+
+### Call audio and recording scope
+
+The switch under **Shared → Audio and status bar → Include call audio in internal audio** syncs with Samsung Capture’s **Custom settings → Audio** switch. Turning it on includes playback classified as call audio in internal audio. Turning it off excludes that playback. It defaults to off and takes effect on the next recording. The selected-app audio scope and microphone mode are preserved.
+
+Call recording is experimental. Cellular calls, Bluetooth and other audio routes, and calls handled through custom app audio paths may be unavailable. Turning this switch off alone cannot exclude audio classified as media or speaker output picked up by the microphone.
+
+Selected-app audio capture remains subject to that app’s playback capture restrictions. Adjusting the recording volume leaves the device’s playback volume unchanged.
+
+## Disabling the module and crash protection
+
+Turn off the master switch to stop all extensions while keeping individual settings. To disable the module completely, disable it in Vector and reload the target processes.
+
+After repeated crashes, HostGuard suspends hooks in the affected process. Resolve the cause, select **Status → Reset crash protection**, then perform a soft reboot. Protection resets automatically when the module or target app version changes.
+
+## Development and licenses
+
+See the [developer guide (Japanese)](docs/development.md) and [build environment](docs/build-environment.md) for build instructions, architecture, and verification. Report problems through [Issues](https://github.com/OneUI-Mods/GalaxyCaptureTools/issues) with your device model, OS and target app versions, and steps to reproduce.
+
+The app is released under the [MIT License](LICENSE). See the in-app or bundled third-party notices for dependency licenses. This is not an official Samsung app.
+
+[OneUI Mods app catalog](https://github.com/OneUI-Mods)
