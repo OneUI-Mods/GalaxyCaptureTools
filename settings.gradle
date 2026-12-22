@@ -11,13 +11,14 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven { url 'https://raw.githubusercontent.com/Android-Mods-Tools/xposed-runtime-kit/maven' }
     }
 }
 
 rootProject.name = 'GalaxyCaptureTools'
 include ':app'
 
-// Opt-in verification APK; never part of the app's release assembly or distribution.
+// 検証用 APK は明示的に指定したときだけ組み込み、リリースや配布には含めない。
 if (providers.gradleProperty('captureFixtures').isPresent()) {
     include ':audioFixture'
     project(':audioFixture').projectDir = file('tools/fixtures/audio')

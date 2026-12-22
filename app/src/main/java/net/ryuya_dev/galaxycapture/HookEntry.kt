@@ -6,8 +6,12 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.HotReloadedParam
 import io.github.libxposed.api.XposedModuleInterface.HotReloadingParam
+import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
+import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
+import io.github.libxposed.api.XposedModuleInterface.SystemServerStartingParam
 import net.ryuya_dev.galaxycapture.compat.DexRuntimeCache
 import net.ryuya_dev.galaxycapture.compat.DexSymbols
 import net.ryuya_dev.galaxycapture.hook.HookCallback
@@ -15,11 +19,8 @@ import net.ryuya_dev.galaxycapture.hook.HookCallback.MethodHookParam
 import net.ryuya_dev.galaxycapture.hook.Hooks
 import net.ryuya_dev.galaxycapture.hook.Reflect
 import net.ryuya_dev.galaxycapture.startup.FirstUnlockGate
-import io.github.libxposed.api.XposedModule
-import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
-import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
-import io.github.libxposed.api.XposedModuleInterface.SystemServerStartingParam
-import kotlin.math.log
+import java.lang.reflect.Method
+import java.util.concurrent.CompletableFuture
 
 class HookEntry : XposedModule() {
     private val firstUnlock = FirstUnlockGate()
@@ -29,6 +30,9 @@ class HookEntry : XposedModule() {
     private var systemUiRuntime: HookRuntime? = null
     private var recordingIndicator: RightRecordingIndicator? = null
     private var systemServer = false
+    private var isHotReload = false
+    private var appAttachMethod: Method? = null
+    private var appRegistrationContext: Context? = null
     @Volatile private var frameworkState: Array<*>? = null
     @Volatile private var frameworkRecovery: Array<*>? = null
     private var reconnectState: Array<*>? = null
@@ -37,8 +41,8 @@ class HookEntry : XposedModule() {
 
     override fun onModuleLoaded(p: ModuleLoadedParam) {
         Hooks.attach(this)
-        DexRuntimeCache.configureModule(moduleApplicationInfo)
         systemServer = p.isSystemServer
+        if (!systemServer) DexRuntimeCache.configureModule(moduleApplicationInfo)
     }
 
     override fun onHotReloading(param: HotReloadingParam): Boolean {
@@ -49,7 +53,7 @@ class HookEntry : XposedModule() {
         if (isProcessOf(process, SAMSUNG_CAPTURE) && process != ScreenshotAnalysisQuota.WORKER_PROCESS)
             return retireSamsungHost(param)
         val state = workerState ?: return false
-        return when {
+        val retired = when {
             process == ScreenshotAnalysisQuota.WORKER_PROCESS ->
                 ScreenshotAnalysisQuota.tryRetireHook { param.setSavedInstanceState(state) }
             SystemScreenshotStandby.isDedicatedScreenshotProcess() -> {
@@ -58,12 +62,15 @@ class HookEntry : XposedModule() {
             }
             else -> false
         }
+        if (retired) Hooks.retireDeoptSession()
+        return retired
     }
 
     override fun onHotReloaded(param: HotReloadedParam) {
         val state = requireNotNull(param.savedInstanceState as? Array<*>)
         val context = requireNotNull(state.getOrNull(0) as? Context)
         val loader = requireNotNull(state.getOrNull(1) as? ClassLoader)
+        isHotReload = true
         onModuleLoaded(param)
         if (param.isSystemServer) {
             frameworkRecovery = state
@@ -76,10 +83,7 @@ class HookEntry : XposedModule() {
         }
         check(param.processName == Application.getProcessName())
         when {
-            param.processName == ScreenshotAnalysisQuota.WORKER_PROCESS -> {
-                check(ScreenshotAnalysisQuota.installWorkerHook(context, loader))
-                workerState = arrayOf(context, loader)
-            }
+            param.processName == ScreenshotAnalysisQuota.WORKER_PROCESS -> check(installAnalysisWorker(context, loader))
             SystemScreenshotStandby.isDedicatedScreenshotProcess() -> installScreenshotWorker(context, loader)
             isProcessOf(param.processName, SYSTEM_UI) -> {
                 check(context.packageName == SYSTEM_UI)
@@ -104,8 +108,7 @@ class HookEntry : XposedModule() {
                         }
                     } else {
                         val recordingProcess = process == SamsungRecorderOwners.PROCESS
-                        if (recordingProcess) check(trackRecorder(context, context.classLoader))
-                        else check(samsungRecordingIsSeparate(context))
+                        if (!recordingProcess) check(samsungRecordingIsSeparate(context))
                         check(installSamsungHost(context, context.classLoader, recordingProcess))
                     }
                 }
@@ -147,6 +150,42 @@ class HookEntry : XposedModule() {
             "version=${BuildConfig.VERSION_CODE} pid=${Process.myPid()}")
     }
 
+    /** 録画サービスの先行監視と、互換性の確認後に行う本登録で試行とセッションを共有する。 */
+    private fun beginAppHooks(context: Context, loader: ClassLoader): Boolean {
+        if (appRegistrationContext != null) return true
+        val process = Application.getProcessName()
+        if (!isHotReload && !CrashGuard.beginAppAttempt(context)) {
+            Hooks.log("GalaxyCapture CrashGuard blocked hooks for $process")
+            return false
+        }
+        val session = Hooks.beginDeoptSession(loader, "capture_${HostGuard.sanitizeProcessName(process)}")
+        // ホストの Context を取得するために先行登録したフックも解析対象に含める。
+        appAttachMethod?.let(session::record)
+        appAttachMethod = null
+        appRegistrationContext = context
+        return true
+    }
+
+    private fun finishAppHooks(
+        context: Context,
+        installed: Boolean = true,
+        idleTrim: CompletableFuture<Boolean>? = null,
+    ) {
+        val guardContext = checkNotNull(appRegistrationContext)
+        appRegistrationContext = null
+        fun finish(success: Boolean) {
+            if (!success) {
+                Hooks.retireDeoptSession()
+                return
+            }
+            if (!isHotReload) CrashGuard.markAppHealthy(guardContext)
+            Hooks.scheduleDeopt(context)
+        }
+        // 待機時の GPU 解放は別スレッドで登録するため、その結果も揃ってから一度だけ解析する。
+        if (idleTrim == null) finish(installed)
+        else idleTrim.thenAccept { ready -> finish(installed || ready) }
+    }
+
     private fun retireSamsungHost(param: HotReloadingParam): Boolean =
         MainThreadReload.run(main) retire@{
             val runtime = samsungRuntime
@@ -155,6 +194,7 @@ class HookEntry : XposedModule() {
                 return@retire false
             if (runtime == null) {
                 param.setSavedInstanceState(state)
+                Hooks.retireDeoptSession()
                 DexSymbols.detachObserver()
                 reconnectState = null
                 return@retire true
@@ -170,6 +210,7 @@ class HookEntry : XposedModule() {
                             }
                         }
                 }) return@retire false
+            Hooks.retireDeoptSession()
             runtime.closeRetiredWorker()
             SamsungRecordingUi.retire()
             DexSymbols.detachObserver()
@@ -199,42 +240,44 @@ class HookEntry : XposedModule() {
      * Samsung Captureの録画側シンボルが新ビルドで未解決でも、
      * 独自DexKitアンカーで特定する待機時GPU解放だけは安全に有効化する。
      */
-    private fun installScreenshotIdleTrimOnly(context: Context, loader: ClassLoader): Boolean {
+    private fun installScreenshotIdleTrimOnly(context: Context, loader: ClassLoader) {
+        if (!beginAppHooks(context, loader)) return
         Hooks.trackForHotReload()
         val runtime = HookRuntime(context, "samsung")
-        val ready = SamsungCaptureIdleTrim.install(runtime, loader)
+        val idleTrim = SamsungCaptureIdleTrim.install(runtime, loader)
         samsungRuntime = runtime
         workerState = arrayOf(context, loader)
-        return ready
+        finishAppHooks(context, installed = false, idleTrim = idleTrim)
     }
 
     private fun installSamsungHost(context: Context, loader: ClassLoader, recordingProcess: Boolean): Boolean {
+        if (!beginAppHooks(context, loader)) return false
+        if (isHotReload && recordingProcess) check(trackRecorder(context, loader))
         Hooks.trackForHotReload()
         val runtime = HookRuntime(context, "samsung")
-        val idleTrimReady = if (!recordingProcess) SamsungCaptureIdleTrim.install(runtime, loader) else false
+        val idleTrim = if (!recordingProcess) SamsungCaptureIdleTrim.install(runtime, loader) else null
         val ready = try {
             val screenshotHooksReady = SamsungSelection.installRecorder(runtime, loader)
-            recordingProcess || screenshotHooksReady || idleTrimReady
+            recordingProcess || screenshotHooksReady
         } catch (error: Throwable) {
-            if (idleTrimReady) {
+            if (idleTrim != null) {
                 // スクリーンショット専用プロセスではレコーダー側シンボル不一致時に待機GPU解放を維持する。
                 Hooks.log("GalaxyCapture recorder hooks skipped in screenshot process: ${error.javaClass.simpleName}")
-                true
             } else {
                 runtime.fail(error)
-                false
             }
+            false
         }
-        // Preserve the ability to retry with the next APK if stock contracts change.
+        // 純正側の仕様が変わっても、次の APK で再接続できるようにする。
         samsungRuntime = runtime
         workerState = arrayOf(context, loader)
-        return ready
+        finishAppHooks(context, ready, idleTrim)
+        return ready || idleTrim != null
     }
 
     private fun projectionIdle(context: Context): Boolean = runCatching {
         val manager = requireNotNull(context.getSystemService(Context.MEDIA_PROJECTION_SERVICE))
-        // The public-side wrapper also returns null after a RemoteException. Consult its
-        // existing service proxy directly, so an unavailable service cannot look idle.
+        // 公開 API は通信失敗時にも null を返すため、サービスに直接問い合わせて誤判定を防ぐ。
         val service = requireNotNull(Reflect.getObjectField(manager, "mService"))
         Reflect.callMethod(service, "getActiveProjectionInfo") == null
     }.getOrDefault(false)
@@ -261,6 +304,7 @@ class HookEntry : XposedModule() {
                             }
                     }
                 }) return@retire false
+            Hooks.retireDeoptSession()
             runtime?.closeRetiredWorker()
             indicator?.close()
             DexSymbols.detachObserver()
@@ -273,6 +317,7 @@ class HookEntry : XposedModule() {
     }
 
     private fun installSystemUi(context: Context, loader: ClassLoader, previous: Any?) {
+        if (!beginAppHooks(context, loader)) return
         Hooks.trackForHotReload()
         val runtime = HookRuntime(context, "systemui")
         systemUiRuntime = runtime
@@ -286,12 +331,13 @@ class HookEntry : XposedModule() {
             runtime.fail(error)
             throw error
         }
+        finishAppHooks(context)
     }
 
     private fun retireFramework(param: HotReloadingParam): Boolean {
         val state = frameworkState ?: frameworkRecovery ?: return false
         val context = state.getOrNull(0) as? Context ?: return false
-        // A stock projection can be active even when none of our mirror hooks claimed it.
+        // モジュールが管理していない純正の画面共有も確認する。
         if (!projectionIdle(context)) return false
         val runtime = FrameworkHooks.runtime
         if (!Hooks.tryRetire {
@@ -309,6 +355,7 @@ class HookEntry : XposedModule() {
                     }
                 }
             }) return false
+        CrashGuard.cancelPendingSystemServerHealthy()
         runtime?.closeRetiredWorker()
         FrameworkHooks.runtime = null
         DexSymbols.detachObserver()
@@ -319,17 +366,42 @@ class HookEntry : XposedModule() {
 
     private fun installFrameworkHooks(loader: ClassLoader) {
         Hooks.trackForHotReload()
-        FrameworkHooks.install(loader)
-        SecureCapture.installFramework(loader)
-        try {
-            CallAudioCapture.installFramework(loader)
-        } catch (error: Throwable) {
-            Hooks.log("GalaxyCapture call audio unavailable: " + error)
+        val classes = Hooks.collectHookedClasses {
+            FrameworkHooks.install(loader)
+            SecureCapture.installFramework(loader)
+            try {
+                CallAudioCapture.installFramework(loader)
+            } catch (error: Throwable) {
+                Hooks.log("GalaxyCapture call audio unavailable: " + error)
+            }
+            if (!isHotReload) installFrameworkStartupHook(loader)
         }
+        // 共通の基盤クラスを除き、実際にフックしたサービスの宣言クラスだけを対象にする。
+        val services = classes.filter { it.name.startsWith("com.android.server.") }
+        Hooks.deoptimizeClassesLayer1(*services.toTypedArray())
+    }
+
+    private fun installFrameworkStartupHook(loader: ClassLoader) {
+        val handles = Hooks.hookAllMethods(
+            Reflect.findClass("com.android.server.SystemServer", loader),
+            "startOtherServices",
+            object : HookCallback() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    if (FrameworkHooks.runtime != null) return
+                    try {
+                        val context = Reflect.getObjectField(param.thisObject!!, "mSystemContext") as Context
+                        startFrameworkRuntime(context, loader)
+                    } catch (error: Throwable) {
+                        Hooks.log("GalaxyCapture framework unavailable: $error")
+                    }
+                }
+            },
+        )
+        check(handles.isNotEmpty()) { "SystemServer.startOtherServices unavailable" }
     }
 
     private fun startFrameworkRuntime(context: Context, loader: ClassLoader) {
-        val runtime = HookRuntime(context, "framework")
+        val runtime = HookRuntime(context, "framework", configureSymbols = false)
         try {
             CaptureTargets.install(runtime, loader)
         } catch (error: Throwable) {
@@ -341,7 +413,7 @@ class HookEntry : XposedModule() {
     }
 
     override fun onPackageReady(p: PackageReadyParam) {
-        if (p.isFirstPackage()) loadPackage(p.getPackageName(), p.getClassLoader(), false)
+        if (!systemServer && p.isFirstPackage()) loadPackage(p.getPackageName(), p.getClassLoader(), false)
     }
 
     override fun onSystemServerStarting(p: SystemServerStartingParam) {
@@ -356,24 +428,12 @@ class HookEntry : XposedModule() {
         try {
             if (systemServer) {
                 val loader = requireNotNull(classLoader)
+                if (!CrashGuard.beginSystemServerAttempt()) {
+                    Hooks.log("GalaxyCapture CrashGuard blocked system_server hooks")
+                    return
+                }
                 installFrameworkHooks(loader)
-                Hooks.hookAllMethods(
-                    Reflect.findClass("com.android.server.SystemServer", classLoader),
-                    "startOtherServices",
-                    object : HookCallback() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
-                            if (FrameworkHooks.runtime != null) return
-                            try {
-                                val c: Context? =
-                                    Reflect.getObjectField(param.thisObject!!, "mSystemContext")
-                                        as Context?
-                                startFrameworkRuntime(requireNotNull(c), loader)
-                            } catch (e: Throwable) {
-                                Hooks.log("GalaxyCapture framework unavailable: " + e)
-                            }
-                        }
-                    },
-                )
+                CrashGuard.scheduleSystemServerHealthy()
             } else if (
                 packageName == "com.android.systemui" ||
                     packageName == "com.samsung.android.app.smartcapture"
@@ -389,8 +449,11 @@ class HookEntry : XposedModule() {
                         override fun afterHookedMethod(param: MethodHookParam) {
                             if (loaded) return
                             loaded = true
+                            appAttachMethod = param.method as? Method
                             val hostContext = param.args!![0] as Context
                             if (Application.getProcessName() == SamsungRecorderOwners.PROCESS && classLoader != null) {
+                                // 録画サービスの生成を取りこぼさないよう、初回ロック解除前から監視する。
+                                if (!beginAppHooks(hostContext.createDeviceProtectedStorageContext(), classLoader)) return
                                 trackRecorder(hostContext, classLoader)
                             }
                             firstUnlock.run(hostContext) {
@@ -398,10 +461,7 @@ class HookEntry : XposedModule() {
                                     if (classLoader != null && hostContext.packageName == SAMSUNG_CAPTURE)
                                         installOlderSamsungHost(hostContext, classLoader)
                                 } else if (Application.getProcessName() == ScreenshotAnalysisQuota.WORKER_PROCESS) {
-                                    if (classLoader != null &&
-                                        ScreenshotAnalysisQuota.installWorkerHook(hostContext, classLoader)) {
-                                        workerState = arrayOf(hostContext, classLoader)
-                                    }
+                                    if (classLoader != null) installAnalysisWorker(hostContext, classLoader)
                                 } else {
                                     installHost(hostContext, classLoader, system)
                                 }
@@ -429,6 +489,7 @@ class HookEntry : XposedModule() {
                     return@whenPrepared
                 }
                 Hooks.log("GalaxyCapture host contract unavailable: ${hostContext.packageName}")
+                if (appRegistrationContext != null) finishAppHooks(hostContext, installed = recorderOwners != null)
                 return@whenPrepared
             }
             val process = Application.getProcessName()
@@ -444,31 +505,42 @@ class HookEntry : XposedModule() {
                     .onFailure { Hooks.log("GalaxyCapture SystemUI install failed: $it") }
                 return@whenPrepared
             }
+            if (!beginAppHooks(hostContext, classLoader ?: hostContext.classLoader)) return@whenPrepared
             val runtime = HookRuntime(hostContext, if (system) "systemui" else "samsung")
-            val idleTrimReady = if (!system) SamsungCaptureIdleTrim.install(runtime, classLoader) else false
-            try {
-                if (system) SamsungSelection.installSystemUi(runtime, classLoader)
-                else SamsungSelection.installRecorder(runtime, classLoader)
+            val idleTrim = if (!system) SamsungCaptureIdleTrim.install(runtime, classLoader) else null
+            val installed = try {
+                if (system) {
+                    SamsungSelection.installSystemUi(runtime, classLoader)
+                    true
+                } else {
+                    val screenshotHooksReady = SamsungSelection.installRecorder(runtime, classLoader)
+                    process == SamsungRecorderOwners.PROCESS || screenshotHooksReady
+                }
             } catch (error: Throwable) {
-                if (!idleTrimReady) runtime.fail(error)
+                if (idleTrim == null) runtime.fail(error)
                 else Hooks.log("GalaxyCapture recorder hooks skipped: ${error.javaClass.simpleName}")
+                false
             }
+            finishAppHooks(hostContext, installed, idleTrim)
         }
     }
+
     private fun olderSamsungProcess(packageName: String, process: String): Boolean =
         packageName == SAMSUNG_CAPTURE && (process == SAMSUNG_CAPTURE || process == SETTINGS) &&
             HookCompatibility.usesScreenshotCompatibility()
 
     private fun installOlderSamsungHost(context: Context, loader: ClassLoader) {
+        if (!beginAppHooks(context, loader)) return
         Hooks.trackForHotReload()
         workerState = arrayOf(context, loader)
         if (Application.getProcessName() == SETTINGS) {
-            runCatching {
+            val settings = runCatching {
                 SamsungSettingsUi.install(
                     loader,
                     CaptureSettings.OLDER_SCREENSHOT_TOGGLES.map { it.key }.toSet(),
                 )
             }.onFailure { Hooks.log("GalaxyCapture settings hooks unavailable: ${it.javaClass.simpleName}") }
+            finishAppHooks(context, settings.isSuccess)
             return
         }
         val runtime = HookRuntime(context, "samsung", configureSymbols = false)
@@ -480,15 +552,27 @@ class HookEntry : XposedModule() {
         } else {
             runtime.tryRetireStandby {}
         }
+        finishAppHooks(context, toolbar || analysis)
     }
 
     private fun installScreenshotWorker(context: Context, loader: ClassLoader) {
-        // The dedicated renderer path only calls a platform preload method.
+        if (!beginAppHooks(context, loader)) return
+        // 専用プロセスではプラットフォームの描画準備だけを行う。
         val runtime = HookRuntime(context, "systemui", configureSymbols = false)
         SystemScreenshotStandby.install(runtime)
         screenshotRuntime = runtime
         workerState = arrayOf(context, loader)
+        finishAppHooks(context)
     }
+
+    private fun installAnalysisWorker(context: Context, loader: ClassLoader): Boolean {
+        if (!beginAppHooks(context, loader)) return false
+        val installed = ScreenshotAnalysisQuota.installWorkerHook(context, loader)
+        if (installed) workerState = arrayOf(context, loader)
+        finishAppHooks(context, installed)
+        return installed
+    }
+
     private fun isProcessOf(process: String, name: String) =
         process == name || process.startsWith("$name:")
 

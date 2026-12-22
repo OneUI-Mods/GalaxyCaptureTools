@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
+import java.util.concurrent.CompletableFuture
 import net.ryuya_dev.galaxycapture.compat.DexRuntimeCache
 import net.ryuya_dev.galaxycapture.hook.HookCallback
 import net.ryuya_dev.galaxycapture.hook.Hooks
@@ -24,15 +25,18 @@ internal object SamsungCaptureIdleTrim {
         "stopServiceWhenNoFragment : There is no remained fragment. Stopping the service.."
     private const val TRIM_DELAY_MS: Long = 4_000L
 
-    fun install(runtime: HookRuntime, loader: ClassLoader?): Boolean {
-        if (loader == null || Application.getProcessName() != SAMSUNG_CAPTURE) return false
+    /** 対象外なら null、対象ならワーカーで実際に登録を終えた時点で結果を返す。 */
+    fun install(runtime: HookRuntime, loader: ClassLoader?): CompletableFuture<Boolean>? {
+        if (loader == null || Application.getProcessName() != SAMSUNG_CAPTURE) return null
         val apk = runtime.context.applicationInfo.sourceDir
         val main = Handler(Looper.getMainLooper())
         val controller = TrimController(runtime, main)
         runtime.ownStandby { controller.retire() }
 
         // 初回のDexKit探索でメインスレッドをブロックしないよう、ランタイムの専用ワーカー上で解決する。
-        runtime.worker.post {
+        val result = CompletableFuture<Boolean>()
+        val queued = runtime.worker.post {
+            var installed = false
             try {
                 val bindings = DexRuntimeCache.query(apk, RULE) { bridge ->
                     val matched =
@@ -113,13 +117,16 @@ internal object SamsungCaptureIdleTrim {
                 // 起動時点でUIサービスが未稼働かつ設定ONなら、待機中GPUメモリも解放対象とする。
                 Hooks.log("GalaxyCapture idle GPU trim ready: $serviceName")
                 controller.scheduleIfIdle()
+                installed = true
             } catch (error: Throwable) {
                 Hooks.log(
                     "GalaxyCapture idle GPU trim unavailable: ${error.javaClass.simpleName}: ${error.message}"
                 )
+            } finally {
+                result.complete(installed)
             }
         }
-        return true
+        return result.takeIf { queued }
     }
 
     /** UIサービスの稼働状態に応じて遅延GPUトリムを直列管理するコントローラ。 */

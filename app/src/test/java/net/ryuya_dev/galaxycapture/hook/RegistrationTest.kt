@@ -31,6 +31,8 @@ open class RegistrationTest {
 
     open class Framework {
         @JvmField val registered: MutableList<Executable?> = ArrayList<Executable?>()
+        val deoptimized = mutableListOf<Executable>()
+        var allowDeopt = true
         @JvmField var unhooked: Int = 0
         @JvmField var failAt: Int = -1
         @JvmField val ids: MutableList<String?> = ArrayList<String?>()
@@ -42,6 +44,10 @@ open class RegistrationTest {
                 InvocationHandler { o: Any?, m: Method, a: Array<Any?>? ->
                     if (m!!.getName() == "getApiVersion") return@InvocationHandler version
                     if (m!!.getName() == "log") return@InvocationHandler null
+                    if (m.name == "deoptimize") {
+                        deoptimized.add(a!![0] as Executable)
+                        return@InvocationHandler allowDeopt
+                    }
                     if (m!!.getName() == "hook") {
                         val target: Executable? = a!![0] as Executable?
                         return@InvocationHandler Proxy.newProxyInstance(
@@ -133,6 +139,68 @@ open class RegistrationTest {
             )
         assertEquals(2, handles.size)
         assertTrue(f.registered.stream().allMatch { m: Executable? -> m is Constructor<*> })
+    }
+
+    @Test
+    fun appSessionRecordsOnlySuccessfullyHookedMethodsAndRetiresOnReplacement() {
+        val framework = Framework()
+        Hooks.attach(framework.api(102))
+        val type = Sample::class.java
+        val callback = object : HookCallback() {}
+        val session = Hooks.beginDeoptSession(type.classLoader!!, "capture_sample")
+        try {
+            Hooks.hook(type.getDeclaredConstructor(), callback)
+            Hooks.hook(type.getDeclaredMethod("selected"), callback)
+            framework.failAt = framework.registered.size
+            assertThrows(IllegalStateException::class.java) {
+                Hooks.hook(type.getDeclaredMethod("untouched"), callback)
+            }
+            assertEquals(1, session.recordedMethodCount)
+            val next = Hooks.beginDeoptSession(type.classLoader!!, "capture_next")
+            session.record(type.getDeclaredMethod("untouched"))
+            assertEquals(1, session.recordedMethodCount)
+            assertEquals(0, next.recordedMethodCount)
+        } finally {
+            Hooks.retireDeoptSession()
+        }
+    }
+
+    @Test
+    fun appSessionDeduplicatesDeoptAndPreservesFailureChecks() {
+        val framework = Framework()
+        Hooks.attach(framework.api(102))
+        val method = Sample::class.java.getDeclaredMethod("selected")
+        Hooks.beginDeoptSession(Sample::class.java.classLoader!!, "capture_sample")
+        try {
+            Hooks.deoptimize(method)
+            Hooks.deoptimize(method)
+            assertEquals(listOf(method), framework.deoptimized)
+            framework.allowDeopt = false
+            assertThrows(IllegalStateException::class.java) {
+                Hooks.deoptimize(Sample::class.java.getDeclaredMethod("untouched"))
+            }
+        } finally {
+            Hooks.retireDeoptSession()
+        }
+        assertThrows(IllegalStateException::class.java) { Hooks.deoptimize(method) }
+    }
+
+    @Test
+    fun layerOneCollectsDeclaringClassesOnlyDuringRegistration() {
+        val framework = Framework()
+        Hooks.attach(framework.api(102))
+        val type = Sample::class.java
+        val classes = Hooks.collectHookedClasses {
+            Hooks.hookAllMethods(type, "selected", object : HookCallback() {})
+            Hooks.hookAllConstructors(type, object : HookCallback() {})
+        }
+        assertEquals(setOf(type), classes)
+        assertTrue(Hooks.collectHookedClasses {}.isEmpty())
+        val count = Hooks.deoptimizeClassesLayer1(*classes.toTypedArray())
+        assertTrue(count > 0)
+        assertEquals(count, framework.deoptimized.size)
+        assertTrue(framework.deoptimized.contains(type.getDeclaredMethod("untouched")))
+        assertTrue(framework.deoptimized.contains(type.getDeclaredConstructor()))
     }
 
     @Test
