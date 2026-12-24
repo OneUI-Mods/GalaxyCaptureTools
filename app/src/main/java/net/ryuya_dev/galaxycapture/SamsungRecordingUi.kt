@@ -29,6 +29,8 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.RadioButton
 import android.widget.TextView
+import dev.ryuya.xposedkit.snapshotKeys
+import dev.ryuya.xposedkit.snapshotValues
 import net.ryuya_dev.galaxycapture.hook.HookCallback
 import net.ryuya_dev.galaxycapture.hook.HookCallback.MethodHookParam
 import net.ryuya_dev.galaxycapture.hook.Hooks
@@ -55,8 +57,8 @@ object SamsungRecordingUi {
     private val main: Handler = Handler(Looper.getMainLooper())
 
     fun hasAttachedPopup(): Boolean =
-        pendingRoots.values.any { it?.get()?.isAttachedToWindow == true } ||
-            states.values.any {
+        pendingRoots.snapshotValues().any { it?.get()?.isAttachedToWindow == true } ||
+            states.snapshotValues().any {
                 val state = it?.get()
                 state?.sourceRoot?.isAttachedToWindow == true || state?.picker?.isShowing == true
             }
@@ -81,12 +83,13 @@ object SamsungRecordingUi {
             Runnable {
                 SamsungRecordingUi.main.post(
                     Runnable {
-                        for (owner in ArrayList<Any?>(SamsungRecordingUi.pendingRoots.keys)) {
+                        for (owner in SamsungRecordingUi.pendingRoots.snapshotKeys()) {
+                            if (owner == null) continue
                             val reference = SamsungRecordingUi.pendingRoots.get(owner)
                             val root: View? = if (reference == null) null else reference.get()
                             if (root == null) SamsungRecordingUi.pendingRoots.remove(owner)
                             else if (root.isAttachedToWindow())
-                                SamsungRecordingUi.attachPending(rt, owner!!)
+                                SamsungRecordingUi.attachPending(rt, owner)
                         }
                     }
                 )

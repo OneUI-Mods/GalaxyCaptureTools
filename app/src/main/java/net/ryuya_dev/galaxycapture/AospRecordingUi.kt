@@ -16,6 +16,7 @@ import android.widget.LinearLayout.LayoutParams
 import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
+import dev.ryuya.xposedkit.snapshotValues
 import net.ryuya_dev.galaxycapture.hook.HookCallback
 import net.ryuya_dev.galaxycapture.hook.HookCallback.MethodHookParam
 import net.ryuya_dev.galaxycapture.hook.Hooks
@@ -37,7 +38,7 @@ object AospRecordingUi {
 
     internal fun idleForHotReload(): Boolean {
         val now = SystemClock.elapsedRealtime()
-        return states.values.none { it?.get()?.row?.isAttachedToWindow == true } &&
+        return states.snapshotValues().none { it?.get()?.row?.isAttachedToWindow == true } &&
             choices.values.none { it != null && it.expires > now }
     }
 

@@ -4,7 +4,7 @@
 
 Galaxy Capture Tools は、Android 標準と Samsung の画面録画・スクリーンショット機能を拡張する実験的な Vector モジュールです。
 
-**v0.4.54**（versionCode 78） · Android 15（API 35）以降 · 64 ビット ARM（`arm64-v8a`）専用
+**v0.4.55**（versionCode 79） · Android 15（API 35）以降 · 64 ビット ARM（`arm64-v8a`）専用
 
 ## 主な機能
 

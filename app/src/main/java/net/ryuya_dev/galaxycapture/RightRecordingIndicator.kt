@@ -14,6 +14,8 @@ import android.view.View.OnLayoutChangeListener
 import android.view.ViewGroup
 import android.view.ViewTreeObserver.OnPreDrawListener
 import android.widget.LinearLayout
+import dev.ryuya.xposedkit.snapshotPairs
+import dev.ryuya.xposedkit.snapshotValues
 import net.ryuya_dev.galaxycapture.compat.compatibleDeclaredField
 import net.ryuya_dev.galaxycapture.compat.compatibleDeclaredMethod
 import net.ryuya_dev.galaxycapture.compat.compatibleName
@@ -22,7 +24,6 @@ import net.ryuya_dev.galaxycapture.hook.HookCallback.MethodHookParam
 import net.ryuya_dev.galaxycapture.hook.Hooks
 import net.ryuya_dev.galaxycapture.hook.Reflect
 import java.lang.ref.WeakReference
-import java.util.ArrayList
 import java.util.WeakHashMap
 import kotlin.jvm.JvmField
 import kotlin.jvm.JvmStatic
@@ -116,10 +117,9 @@ class RightRecordingIndicator private constructor(runtime: HookRuntime) {
             object : HookCallback() {
                 override fun afterHookedMethod(p: MethodHookParam) {
                     if (failed || p.hasThrowable()) return
-                    for (state in ArrayList<RightRecordingIndicator.State?>(states.values)) if (
-                        state!!.owner.get() === p.thisObject
-                    )
-                        state!!.nativeUpdated()
+                    for (state in states.snapshotValues()) {
+                        if (state != null && state.owner.get() === p.thisObject) state.nativeUpdated()
+                    }
                 }
             },
         )
@@ -127,10 +127,11 @@ class RightRecordingIndicator private constructor(runtime: HookRuntime) {
             Runnable {
                 main.post(
                     Runnable {
-                        for (state in ArrayList<RightRecordingIndicator.State?>(states.values)) {
+                        for (state in states.snapshotValues()) {
                             if (retired) return@Runnable
-                            state!!.fitRejected = false
-                            state!!.queue()
+                            if (state == null) continue
+                            state.fitRejected = false
+                            state.queue()
                         }
                     }
                 )
@@ -235,10 +236,11 @@ class RightRecordingIndicator private constructor(runtime: HookRuntime) {
             Runnable {
                 main.post(
                     Runnable {
-                        for (state in ArrayList<RightRecordingIndicator.State?>(states.values)) {
+                        for (state in states.snapshotValues()) {
                             if (retired) return@Runnable
-                            state!!.fitRejected = false
-                            state!!.queue()
+                            if (state == null) continue
+                            state.fitRejected = false
+                            state.queue()
                         }
                     }
                 )
@@ -269,21 +271,24 @@ class RightRecordingIndicator private constructor(runtime: HookRuntime) {
         chip.addOnAttachStateChangeListener(listener)
     }
 
-    internal fun stateForReload(): Array<Array<WeakReference<*>>> = states.mapNotNull { (owner, state) ->
-        val chip = state?.chip?.get() ?: return@mapNotNull null
-        if (owner == null || !chip.isAttachedToWindow) return@mapNotNull null
-        arrayOf<WeakReference<*>>(WeakReference(owner), WeakReference(chip))
-    }.toTypedArray()
+    internal fun stateForReload(): Array<Array<WeakReference<*>>> =
+        states.snapshotPairs().mapNotNull { (owner, state) ->
+            val chip = state?.chip?.get() ?: return@mapNotNull null
+            if (owner == null || !chip.isAttachedToWindow) return@mapNotNull null
+            arrayOf<WeakReference<*>>(WeakReference(owner), WeakReference(chip))
+        }.toTypedArray()
 
     internal fun canRetire(): Boolean =
-        pendingAttachments.isEmpty() && states.values.none { it?.moving == true }
+        pendingAttachments.isEmpty() && states.snapshotValues().none { it?.moving == true }
 
     internal fun close() {
         retired = true
         main.removeCallbacksAndMessages(null)
-        for ((view, listener) in pendingAttachments.toList()) view.removeOnAttachStateChangeListener(listener)
+        for ((view, listener) in pendingAttachments.snapshotPairs()) {
+            view.removeOnAttachStateChangeListener(listener)
+        }
         pendingAttachments.clear()
-        states.values.toList().forEach { it?.destroy() }
+        states.snapshotValues().forEach { it?.destroy() }
         states.clear()
     }
 
@@ -379,7 +384,7 @@ class RightRecordingIndicator private constructor(runtime: HookRuntime) {
 
     private fun fail(error: Throwable) {
         failed = true
-        for (state in ArrayList<RightRecordingIndicator.State?>(states.values)) state!!.restore()
+        for (state in states.snapshotValues()) state?.restore()
         rt.report("Ready; recordingChip=unavailable: " + error.javaClass.getSimpleName())
         Hooks.log("GalaxyCapture: chip relocation disabled; native controls retained: " + error)
     }
