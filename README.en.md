@@ -4,7 +4,7 @@
 
 Galaxy Capture Tools is an experimental Vector module that extends screen recording and screenshots on stock Android and Samsung devices.
 
-**v0.4.52** (versionCode 76) · Android 15 (API 35) or later · 64-bit ARM (`arm64-v8a`) only
+**v0.4.54** (versionCode 78) · Android 15 (API 35) or later · 64-bit ARM (`arm64-v8a`) only
 
 ## Features
 

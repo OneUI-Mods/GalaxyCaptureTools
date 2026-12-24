@@ -38,8 +38,8 @@ legacy_shell_matches() {
 }
 
 recover_legacy_readers() {
-    # The old quota script waits for tr. Ending that reader lets its EXIT trap
-    # restore the worker's stock CPU group if the original worker is still alive.
+    # 旧スクリプトが待機中の tr を終了させ、元のワーカーが生きていれば
+    # 終了時の処理で純正の CPU グループに戻す。
     ps -A -o PID,PPID,UID,NAME | while read -r reader parent uid name; do
         [ "$uid" = 0 ] && [ "$name" = tr ] || continue
         reader_start="$(process_start "$reader" 2>/dev/null)" || continue
@@ -131,8 +131,9 @@ attach() {
 
 attach "$(cpu_group)" || exit 2
 printf 'READY %s/%s\n' "$quota" "$period"
-# Android can move the worker between its native CPU profiles during the job.
-# Reattach under the new profile only while this process and setting are active.
+exec >/dev/null 2>&1
+# Android が処理中に CPU プロファイルを切り替えたら、
+# 同じワーカーが動作中で設定も有効な間だけ新しいグループに付け直す。
 while [ -f "$enabled_flag" ] && [ "$(process_start "$pid" 2>/dev/null)" = "$start" ]; do
     group="$(cpu_group 2>/dev/null)" || break
     if [ "$group" != "$current_path" ]; then attach "$group" || break; fi

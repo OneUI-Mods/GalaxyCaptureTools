@@ -27,10 +27,14 @@ open class RegistrationTest {
         open fun selected(n: Int) {}
 
         open fun untouched() {}
+
+        open fun label(): String = "original"
     }
 
     open class Framework {
         @JvmField val registered: MutableList<Executable?> = ArrayList<Executable?>()
+        val hookers = mutableListOf<XposedInterface.Hooker>()
+        val unhookedMembers = mutableListOf<Executable?>()
         val deoptimized = mutableListOf<Executable>()
         var allowDeopt = true
         @JvmField var unhooked: Int = 0
@@ -67,6 +71,7 @@ open class RegistrationTest {
                                         "simulated registration failure"
                                     }
                                     registered.add(target)
+                                    hookers.add(args!![0] as XposedInterface.Hooker)
                                     return@InvocationHandler Proxy.newProxyInstance(
                                         javaClass.getClassLoader(),
                                         arrayOf<Class<*>>(HookHandle::class.java),
@@ -76,6 +81,7 @@ open class RegistrationTest {
                                             arguments: Array<Any?>? ->
                                             if (operation!!.getName() == "unhook") {
                                                 unhooked++
+                                                unhookedMembers.add(target)
                                                 return@InvocationHandler null
                                             }
                                             if (operation!!.getName() == "getExecutable")
@@ -126,6 +132,85 @@ open class RegistrationTest {
             fail()
         } catch (expected: IllegalStateException) {}
         assertEquals(1, f.unhooked)
+    }
+
+    @Test
+    fun failedBatchUnhooksMembersInReverseOrder() {
+        val framework = Framework()
+        framework.failAt = 2
+        Hooks.attach(framework.api(102))
+        val type = Sample::class.java
+        val first = type.getDeclaredConstructor()
+        val second = type.getDeclaredMethod("selected")
+        val callback = object : HookCallback() {}
+        assertThrows(IllegalStateException::class.java) {
+            Hooks.registerHooks { register ->
+                register(first, callback)
+                register(second, callback)
+                register(type.getDeclaredMethod("untouched"), callback)
+            }
+        }
+        assertEquals(listOf(second, first), framework.unhookedMembers)
+    }
+
+    @Test
+    fun declinedRetirementKeepsCallbacksAndSuccessfulRetirementBypassesThem() {
+        val framework = Framework()
+        Hooks.attach(framework.api(102))
+        Hooks.trackForHotReload()
+        val sample = Sample()
+        val target = Sample::class.java.getDeclaredMethod("label")
+        var callbacks = 0
+        var originalCalls = 0
+        var retiredDuringCallback = false
+        val callback = object : HookCallback() {
+            override fun beforeHookedMethod(param: MethodHookParam) {
+                callbacks++
+                retiredDuringCallback = Hooks.tryRetire { true }
+                param.setResult("hooked")
+            }
+        }
+        Hooks.hook(target, callback)
+        val hooker = framework.hookers.single()
+        val chain = Proxy.newProxyInstance(
+            javaClass.classLoader,
+            arrayOf(XposedInterface.Chain::class.java),
+        ) { _, method, args ->
+            when (method.name) {
+                "getExecutable" -> target
+                "getThisObject" -> sample
+                "getArgs" -> emptyList<Any?>()
+                "proceed" -> {
+                    assertTrue(args.isNullOrEmpty())
+                    originalCalls++
+                    sample.label()
+                }
+                else -> error(method.name)
+            }
+        } as XposedInterface.Chain
+
+        assertFalse(Hooks.tryRetire { false })
+        assertEquals("hooked", hooker.intercept(chain))
+        assertFalse(retiredDuringCallback)
+        assertEquals(1, callbacks)
+        assertEquals(0, originalCalls)
+
+        val failure = IllegalStateException("save failed")
+        assertSame(failure, assertThrows(IllegalStateException::class.java) {
+            Hooks.tryRetire { throw failure }
+        })
+        assertEquals("hooked", hooker.intercept(chain))
+
+        assertTrue(Hooks.tryRetire { true })
+        assertEquals("original", hooker.intercept(chain))
+        assertEquals(2, callbacks)
+        assertEquals(1, originalCalls)
+
+        val next = Framework()
+        Hooks.attach(next.api(102))
+        Hooks.trackForHotReload()
+        Hooks.hook(target, callback)
+        assertEquals("hooked", next.hookers.single().intercept(chain))
     }
 
     @Test

@@ -6,13 +6,14 @@ import android.content.pm.PackageManager
 import android.os.Process
 import android.os.UserHandle
 import android.util.Log
+import dev.ryuya.xposedkit.HotReloadGate
 import net.ryuya_dev.galaxycapture.hook.HookCallback
 import net.ryuya_dev.galaxycapture.hook.Hooks
 import net.ryuya_dev.galaxycapture.hook.Reflect
 import java.io.File
-import java.util.concurrent.FutureTask
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.thread
 
 internal object ScreenshotAnalysisQuota {
     private const val TAG = "CaptureAnalysisQuota"
@@ -23,39 +24,22 @@ internal object ScreenshotAnalysisQuota {
     private const val RECOVERY_MARKER = "screenshot-analysis-quota-recovery-v1"
     private const val SCRIPT = "screenshot-analysis-quota.sh"
     private val workers = mutableMapOf<Int, java.lang.Process>()
-    private val hookCalls = ReentrantReadWriteLock()
-    @Volatile private var retired = false
+    private val reloadGate = HotReloadGate()
 
-    fun tryRetireHook(save: () -> Unit): Boolean {
-        val write = hookCalls.writeLock()
-        if (!write.tryLock()) return false
-        return try {
-            save()
-            retired = true
-            true
-        } finally {
-            write.unlock()
-        }
-    }
+    fun tryRetireHook(save: () -> Unit): Boolean = reloadGate.tryRetire(save)
 
     fun installWorkerHook(context: Context, loader: ClassLoader?): Boolean {
         try {
             val type = Reflect.findClass("$CAPTURE.solution.scheduling.OnDemandScreenshotWorker", loader)
             val method = type.getDeclaredMethod("startRemoteWork")
             if (method.returnType.name != "com.google.common.util.concurrent.ListenableFuture") return false
+            reloadGate.track()
             Hooks.hook(method, object : HookCallback() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (retired) return
-                    val read = hookCalls.readLock()
-                    read.lock()
-                    try {
-                        if (!retired) {
-                            runCatching {
-                                context.contentResolver.call(ConfigProvider.URI!!, REQUEST, null, null)
-                            }.onFailure { Hooks.log("GalaxyCapture analysis quota: ${it.javaClass.simpleName}") }
-                        }
-                    } finally {
-                        read.unlock()
+                    reloadGate.runOrBypass(bypass = {}) {
+                        runCatching {
+                            context.contentResolver.call(ConfigProvider.URI!!, REQUEST, null, null)
+                        }.onFailure { Hooks.log("GalaxyCapture analysis quota: ${it.javaClass.simpleName}") }
                     }
                 }
             })
@@ -128,6 +112,49 @@ internal object ScreenshotAnalysisQuota {
         }, "CaptureQuotaRoot").start()
     }
 
+    private fun stopProcess(process: java.lang.Process) {
+        runCatching { process.destroyForcibly() }
+        runCatching { process.inputStream.close() }
+    }
+
+    /** 適用の通知だけを待ち、通知後も出力が終わるまでパイプを読み続ける。 */
+    internal fun awaitReadyAndDrain(process: java.lang.Process, timeoutMs: Long = 900L): Boolean {
+        val output = try {
+            process.inputStream.bufferedReader()
+        } catch (_: Exception) {
+            stopProcess(process)
+            return false
+        }
+        val ready = CompletableFuture<Boolean>()
+        val drain = thread(start = false, isDaemon = true, name = "CaptureQuotaOutput") {
+            try {
+                output.use { reader ->
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.startsWith("READY ")) ready.complete(true)
+                    }
+                }
+            } catch (_: Exception) {
+                // タイムアウトによる切断も含め、通知前の読み取り失敗は下で待機側に伝える。
+            } finally {
+                ready.complete(false)
+            }
+        }
+        try {
+            drain.start()
+            if (ready.get(timeoutMs, TimeUnit.MILLISECONDS)) return true
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } catch (_: Exception) {
+            // 期限切れや待機失敗でも、通知前の終了と同じ後始末を行う。
+        }
+        // readLine が保持するロックを待たずに済むよう、先に読み取りを中断し元のパイプを閉じる。
+        runCatching { drain.interrupt() }
+        stopProcess(process)
+        runCatching { output.close() }
+        return false
+    }
+
     @Synchronized
     fun applyToCaller(context: Context, uid: Int, pid: Int): Boolean {
         if (pid <= 0 || UserHandle.getUserHandleForUid(uid) != Process.myUserHandle()) return false
@@ -147,20 +174,14 @@ internal object ScreenshotAnalysisQuota {
                 .redirectErrorStream(true).start()
             root = process
             context.assets.open(SCRIPT).use { source -> process.outputStream.use { source.copyTo(it) } }
-            val output = process.inputStream.bufferedReader()
-            val ready = FutureTask {
-                output.useLines { lines -> lines.any { it.startsWith("READY ") } }
-            }
-            Thread(ready, "CaptureQuotaReady").start()
-            if (ready.get(900, TimeUnit.MILLISECONDS)) {
-                workers[pid] = root
-                Log.i(TAG, "Applied 10% CPU quota to the screenshot analysis worker")
-                return true
-            }
+            if (!awaitReadyAndDrain(process)) return false
+            workers[pid] = process
+            Log.i(TAG, "Applied 10% CPU quota to the screenshot analysis worker")
+            return true
         } catch (error: Exception) {
+            root?.let(::stopProcess)
             Log.w(TAG, "Could not apply the screenshot analysis CPU quota", error)
+            return false
         }
-        root?.destroy()
-        return false
     }
 }

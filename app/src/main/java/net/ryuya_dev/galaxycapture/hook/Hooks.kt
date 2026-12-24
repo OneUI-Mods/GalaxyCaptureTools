@@ -3,6 +3,8 @@ package net.ryuya_dev.galaxycapture.hook
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import dev.ryuya.xposedkit.AutoDeoptSession
+import dev.ryuya.xposedkit.HookTransaction
+import dev.ryuya.xposedkit.HotReloadGate
 import dev.ryuya.xposedkit.InlineDeoptimizer
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
@@ -11,7 +13,6 @@ import net.ryuya_dev.galaxycapture.compat.compatibleName
 import java.lang.reflect.Executable
 import java.lang.reflect.Method
 import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.locks.ReentrantReadWriteLock
 
 /** 現在接続している API 102 のフレームワークにフックと最適化解除の処理を紐付ける。 */
 object Hooks {
@@ -20,28 +21,26 @@ object Hooks {
     @Volatile private var deoptSession: AutoDeoptSession? = null
     private val hookedClasses = ThreadLocal<MutableSet<Class<*>>>()
     private val ids = AtomicLong()
-    private val dispatch = ReentrantReadWriteLock()
-    @Volatile private var managed = false
-    @Volatile private var retired = false
+    @Volatile private var reloadGate = HotReloadGate()
 
-    fun trackForHotReload() { managed = true }
+    private object RetireDeclined : RuntimeException(null, null, false, false)
 
-    fun tryRetire(saveAndStop: () -> Boolean): Boolean {
-        val write = dispatch.writeLock()
-        if (!write.tryLock()) return false
-        try {
-            if (!saveAndStop()) return false
-            retired = true
-            return true
-        } finally {
-            write.unlock()
+    fun trackForHotReload() = reloadGate.track()
+
+    /** 保存を辞退した場合だけ稼働を継続して false を返し、実際の保存エラーは呼び出し元へ伝える。 */
+    fun tryRetire(saveAndStop: () -> Boolean): Boolean = try {
+        reloadGate.tryRetire {
+            if (!saveAndStop()) throw RetireDeclined
         }
+    } catch (_: RetireDeclined) {
+        false
     }
 
     @JvmStatic
     fun attach(api: XposedInterface) {
         check(api.apiVersion >= 102) { "libxposed API 102 required" }
         moduleInfo = (api as? XposedModule)?.moduleApplicationInfo
+        reloadGate = HotReloadGate()
         framework = api
         api.log(4, "GalaxyModule", "libxposed API 102 attached")
     }
@@ -98,38 +97,40 @@ object Hooks {
                 .hook(method)
                 .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
                 .setId("galaxy-${ids.incrementAndGet()}")
-                .intercept { chain ->
-                    if (!managed) callback.intercept(chain)
-                    else if (retired) chain.proceed()
-                    else {
-                        val read = dispatch.readLock()
-                        read.lock()
-                        try {
-                            if (retired) chain.proceed() else callback.intercept(chain)
-                        } finally {
-                            read.unlock()
-                        }
-                    }
-                }
+                .intercept { chain -> reloadGate.invoke(chain) { callback.intercept(chain) } }
         ).also {
             if (method is Method) deoptSession?.record(method)
             hookedClasses.get()?.add(method.declaringClass)
         }
+
+    /** 一括登録に失敗した場合は、登録済みのフックを逆順で解除する。 */
+    internal fun registerHooks(
+        install: (register: (Executable, HookCallback) -> Unit) -> Unit,
+    ): MutableSet<HookCallback.Unhook> {
+        val transaction = HookTransaction { error -> log(error) }
+        val installed = linkedSetOf<HookCallback.Unhook>()
+        try {
+            install { method, callback ->
+                val unhook = hook(method, callback)
+                transaction.addCleanup { unhook.unhook() }
+                installed += unhook
+            }
+            transaction.commit()
+            return installed
+        } catch (error: Throwable) {
+            transaction.rollback()
+            throw error
+        }
+    }
 
     @JvmStatic
     fun hookAllMethods(
         type: Class<*>,
         name: String?,
         callback: HookCallback,
-    ): MutableSet<HookCallback.Unhook> {
-        val installed = linkedSetOf<HookCallback.Unhook>()
-        try {
-            for (method in type.declaredMethods) if (method.compatibleName() == name)
-                installed += hook(method, callback)
-            return installed
-        } catch (error: Throwable) {
-            installed.forEach { it.unhook() }
-            throw error
+    ): MutableSet<HookCallback.Unhook> = registerHooks { register ->
+        for (method in type.declaredMethods) {
+            if (method.compatibleName() == name) register(method, callback)
         }
     }
 
@@ -137,15 +138,8 @@ object Hooks {
     fun hookAllConstructors(
         type: Class<*>,
         callback: HookCallback,
-    ): MutableSet<HookCallback.Unhook> {
-        val installed = linkedSetOf<HookCallback.Unhook>()
-        try {
-            for (constructor in type.declaredConstructors) installed += hook(constructor, callback)
-            return installed
-        } catch (error: Throwable) {
-            installed.forEach { it.unhook() }
-            throw error
-        }
+    ): MutableSet<HookCallback.Unhook> = registerHooks { register ->
+        for (constructor in type.declaredConstructors) register(constructor, callback)
     }
 
     @JvmStatic

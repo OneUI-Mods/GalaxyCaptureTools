@@ -6,6 +6,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import dev.ryuya.xposedkit.PendingOldHooks
+import dev.ryuya.xposedkit.ProcessGuards
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.HotReloadedParam
 import io.github.libxposed.api.XposedModuleInterface.HotReloadingParam
@@ -24,6 +26,9 @@ import java.util.concurrent.CompletableFuture
 
 class HookEntry : XposedModule() {
     private val firstUnlock = FirstUnlockGate()
+    private val pendingOldHooks = PendingOldHooks { error ->
+        Hooks.log("GalaxyCapture old hook cleanup: ${error.javaClass.simpleName}")
+    }
     private val main = Handler(Looper.getMainLooper())
     private var samsungRuntime: HookRuntime? = null
     private var recorderOwners: SamsungRecorderOwners? = null
@@ -67,61 +72,60 @@ class HookEntry : XposedModule() {
     }
 
     override fun onHotReloaded(param: HotReloadedParam) {
-        val state = requireNotNull(param.savedInstanceState as? Array<*>)
-        val context = requireNotNull(state.getOrNull(0) as? Context)
-        val loader = requireNotNull(state.getOrNull(1) as? ClassLoader)
-        isHotReload = true
-        onModuleLoaded(param)
-        if (param.isSystemServer) {
-            frameworkRecovery = state
-            installFrameworkHooks(loader)
-            startFrameworkRuntime(context, loader)
-            param.oldHookHandles.forEach { it.unhook() }
-            frameworkRecovery = null
-            reportHotUpdate()
-            return
-        }
-        check(param.processName == Application.getProcessName())
-        when {
-            param.processName == ScreenshotAnalysisQuota.WORKER_PROCESS -> check(installAnalysisWorker(context, loader))
-            SystemScreenshotStandby.isDedicatedScreenshotProcess() -> installScreenshotWorker(context, loader)
-            isProcessOf(param.processName, SYSTEM_UI) -> {
-                check(context.packageName == SYSTEM_UI)
-                reconnectAfterDiscovery(param, context, state) {
-                    installSystemUi(context, context.classLoader, state.getOrNull(2))
-                }
-                return
+        pendingOldHooks.track(param.oldHookHandles)
+        pendingOldHooks.unhookAfter {
+            val state = requireNotNull(param.savedInstanceState as? Array<*>)
+            val context = requireNotNull(state.getOrNull(0) as? Context)
+            val loader = requireNotNull(state.getOrNull(1) as? ClassLoader)
+            isHotReload = true
+            onModuleLoaded(param)
+            if (param.isSystemServer) {
+                frameworkRecovery = state
+                installFrameworkHooks(loader)
+                startFrameworkRuntime(context, loader)
+                frameworkRecovery = null
+                return@unhookAfter
             }
-            isProcessOf(param.processName, SAMSUNG_CAPTURE) -> {
-                check(context.packageName == SAMSUNG_CAPTURE)
-                val process = param.processName
-                val olderHost = olderSamsungProcess(context.packageName, process)
-                reconnectAfterDiscovery(param, context, state, waitForDiscovery = !olderHost) {
-                    if (olderHost) {
-                        installOlderSamsungHost(context, loader)
-                    } else if (
-                        !HookCompatibility.isCurrentSupported() &&
-                            !DexSymbols.provenTarget(context.classLoader)
-                    ) {
-                        if (process == SAMSUNG_CAPTURE) {
-                            installScreenshotIdleTrimOnly(context, context.classLoader)
-                        }
-                    } else {
-                        val recordingProcess = process == SamsungRecorderOwners.PROCESS
-                        if (!recordingProcess) check(samsungRecordingIsSeparate(context))
-                        check(installSamsungHost(context, context.classLoader, recordingProcess))
+            check(param.processName == Application.getProcessName())
+            when {
+                param.processName == ScreenshotAnalysisQuota.WORKER_PROCESS -> check(installAnalysisWorker(context, loader))
+                SystemScreenshotStandby.isDedicatedScreenshotProcess() -> installScreenshotWorker(context, loader)
+                isProcessOf(param.processName, SYSTEM_UI) -> {
+                    check(context.packageName == SYSTEM_UI)
+                    reconnectAfterDiscovery(context, state) {
+                        installSystemUi(context, context.classLoader, state.getOrNull(2))
                     }
+                    return
                 }
-                return
+                isProcessOf(param.processName, SAMSUNG_CAPTURE) -> {
+                    check(context.packageName == SAMSUNG_CAPTURE)
+                    val process = param.processName
+                    val olderHost = olderSamsungProcess(context.packageName, process)
+                    reconnectAfterDiscovery(context, state, waitForDiscovery = !olderHost) {
+                        if (olderHost) {
+                            installOlderSamsungHost(context, loader)
+                        } else if (
+                            !HookCompatibility.isCurrentSupported() &&
+                                !DexSymbols.provenTarget(context.classLoader)
+                        ) {
+                            if (process == SAMSUNG_CAPTURE) {
+                                installScreenshotIdleTrimOnly(context, context.classLoader)
+                            }
+                        } else {
+                            val recordingProcess = process == SamsungRecorderOwners.PROCESS
+                            if (!recordingProcess) check(samsungRecordingIsSeparate(context))
+                            check(installSamsungHost(context, context.classLoader, recordingProcess))
+                        }
+                    }
+                    return
+                }
+                else -> error("Unsupported capture host")
             }
-            else -> error("Unsupported capture host")
         }
-        param.oldHookHandles.forEach { it.unhook() }
         reportHotUpdate()
     }
 
     private fun reconnectAfterDiscovery(
-        param: HotReloadedParam,
         context: Context,
         state: Array<*>,
         waitForDiscovery: Boolean = true,
@@ -129,7 +133,7 @@ class HookEntry : XposedModule() {
     ) {
         check(MainThreadReload.run(main) {
             reconnectState = state
-            param.oldHookHandles.forEach { it.unhook() }
+            pendingOldHooks.unhookAll()
             val restore = restore@{
                 if (reconnectState !== state) return@restore
                 runCatching {
@@ -190,18 +194,14 @@ class HookEntry : XposedModule() {
         MainThreadReload.run(main) retire@{
             val runtime = samsungRuntime
             val state = workerState ?: reconnectState ?: return@retire false
-            if (Application.getProcessName() == SETTINGS && !SamsungSettingsUi.idleForHotReload())
-                return@retire false
-            if (runtime == null) {
-                param.setSavedInstanceState(state)
-                Hooks.retireDeoptSession()
-                DexSymbols.detachObserver()
-                reconnectState = null
-                return@retire true
-            }
-            if (!Hooks.tryRetire {
-                    recorderOwners?.idle() != false && !SamsungSelection.ownsRecordingState() && !SamsungRecordingUi.hasAttachedPopup() &&
-                        runtime.tryPauseWorker {
+            val retired = Hooks.tryRetire {
+                if (!SamsungSettingsUi.idleForHotReload()) return@tryRetire false
+                if (runtime == null) {
+                    param.setSavedInstanceState(state)
+                    true
+                } else {
+                    recorderOwners?.idle() != false && !SamsungSelection.ownsRecordingState() &&
+                        !SamsungRecordingUi.hasAttachedPopup() && runtime.tryPauseWorker {
                             if (runtime.guard.canRetire()) {
                                 param.setSavedInstanceState(state)
                                 true
@@ -209,13 +209,18 @@ class HookEntry : XposedModule() {
                                 false
                             }
                         }
-                }) return@retire false
+                }
+            }
+            if (!retired) return@retire false
             Hooks.retireDeoptSession()
-            runtime.closeRetiredWorker()
-            SamsungRecordingUi.retire()
+            if (runtime != null) {
+                runtime.closeRetiredWorker()
+                SamsungRecordingUi.retire()
+            }
             DexSymbols.detachObserver()
             samsungRuntime = null
             workerState = null
+            reconnectState = null
             true
         }
 
@@ -413,7 +418,14 @@ class HookEntry : XposedModule() {
     }
 
     override fun onPackageReady(p: PackageReadyParam) {
-        if (!systemServer && p.isFirstPackage()) loadPackage(p.getPackageName(), p.getClassLoader(), false)
+        if (!systemServer && ProcessGuards.isEligibleAppProcess(
+                packageName = p.packageName,
+                processName = Application.getProcessName(),
+                isFirstPackage = p.isFirstPackage,
+            )
+        ) {
+            loadPackage(p.packageName, p.classLoader, false)
+        }
     }
 
     override fun onSystemServerStarting(p: SystemServerStartingParam) {

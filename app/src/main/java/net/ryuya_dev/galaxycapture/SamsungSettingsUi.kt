@@ -26,9 +26,8 @@ import java.util.HashMap
 import java.util.LinkedHashMap
 import kotlin.jvm.JvmField
 import kotlin.jvm.JvmStatic
-import kotlin.math.log
 
-/* Custom pages reuse Samsung's preference surface, floating toolbar, insets and rounding. */
+/** 純正の設定リストやツールバー、余白、角丸をそのまま使って設定ページを表示する。 */
 object SamsungSettingsUi {
     private const val STATE: String = "galaxycapture.settings"
     private const val KEY: String = "galaxycapture."
@@ -36,7 +35,26 @@ object SamsungSettingsUi {
 
     private val liveFragments = java.util.WeakHashMap<Any, Unit>()
 
-    internal fun idleForHotReload(): Boolean = liveFragments.isEmpty()
+    internal fun idleForHotReload(): Boolean = synchronized(liveFragments) { liveFragments.isEmpty() }
+
+    /** 項目の絞り込みは画面の構築にだけ使い、すべての設定画面を破棄まで追跡する。 */
+    internal fun <T : Any> attachFragment(
+        owner: Any,
+        allowedSettings: Set<String>?,
+        createState: (Set<String>?) -> T,
+    ): T {
+        val state = createState(allowedSettings)
+        Reflect.setAdditionalInstanceField(owner, STATE, state)
+        synchronized(liveFragments) { liveFragments[owner] = Unit }
+        return state
+    }
+
+    internal fun detachFragment(owner: Any) {
+        Reflect.setAdditionalInstanceField(owner, STATE, null)
+        synchronized(liveFragments) { liveFragments.remove(owner) }
+    }
+
+    private fun stateOf(owner: Any?): State? = Reflect.getAdditionalInstanceField(owner, STATE) as? State
 
     @JvmStatic
     @JvmOverloads
@@ -54,111 +72,75 @@ object SamsungSettingsUi {
         val resume = instanceMethod(fragment, "onResume", Void.TYPE)
         val pause = instanceMethod(fragment, "onPause", Void.TYPE)
         val destroy = instanceMethod(fragment, "onDestroy", Void.TYPE)
-        Hooks.hook(
-            bind,
-            object : HookCallback() {
-                override fun afterHookedMethod(p: MethodHookParam) {
-                    val state: SamsungSettingsUi.State? =
-                        Reflect.getAdditionalInstanceField(p.thisObject, SamsungSettingsUi.STATE)
-                            as SamsungSettingsUi.State?
-                    if (state != null && state.active) state.bindMaster(p!!.args!![0])
+        Hooks.registerHooks { register ->
+            register(bind, object : HookCallback() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val state = stateOf(param.thisObject) ?: return
+                    if (state.active) state.bindMaster(param.args[0])
                 }
-            },
-        )
-        Hooks.hook(
-            navigate,
-            object : HookCallback() {
-                override fun beforeHookedMethod(p: MethodHookParam) {
-                    val state: SamsungSettingsUi.State? =
-                        Reflect.getAdditionalInstanceField(
-                            p.thisObject,
-                            SamsungSettingsUi.ACTIVITY_STATE,
-                        ) as SamsungSettingsUi.State?
-                    if (
-                        state != null &&
-                            state.active &&
-                            (p!!.args!![0] as MenuItem).getItemId() == android.R.id.home
-                    ) {
+            })
+            register(navigate, object : HookCallback() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    val state = Reflect.getAdditionalInstanceField(param.thisObject, ACTIVITY_STATE) as? State
+                        ?: return
+                    if (state.active && (param.args[0] as MenuItem).itemId == android.R.id.home) {
                         state.back()
-                        p.setResult(true)
+                        param.setResult(true)
                     }
                 }
-            },
-        )
-        Hooks.hook(
-            create,
-            object : HookCallback() {
-                override fun afterHookedMethod(p: MethodHookParam) {
-                    if (p.hasThrowable() || !fragment.isInstance(p.thisObject)) return
+            })
+            register(create, object : HookCallback() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    if (param.hasThrowable() || !fragment.isInstance(param.thisObject)) return
                     try {
-                        val owner = requireNotNull(p.thisObject)
-                        val state = SamsungSettingsUi.State(loader, owner, allowedSettings, addPreference)
-                        if (allowedSettings != null) liveFragments[owner] = Unit
-                        Reflect.setAdditionalInstanceField(
-                            p.thisObject,
-                            SamsungSettingsUi.STATE,
-                            state,
-                        )
+                        val owner = requireNotNull(param.thisObject)
+                        val state = attachFragment(owner, allowedSettings) { settings ->
+                            State(loader, owner, settings, addPreference)
+                        }
                         state.addEntry()
-                    } catch (e: Throwable) {
-                        Hooks.log("GalaxyCapture settings unavailable: " + e)
+                    } catch (error: Throwable) {
+                        Hooks.log("GalaxyCapture settings unavailable: $error")
                     }
                 }
-            },
-        )
-        Hooks.hook(
-            configuration,
-            object : HookCallback() {
-                override fun afterHookedMethod(p: MethodHookParam) {
-                    val state: SamsungSettingsUi.State? =
-                        Reflect.getAdditionalInstanceField(p.thisObject, SamsungSettingsUi.STATE)
-                            as SamsungSettingsUi.State?
-                    if (state != null && state.active) {
+            })
+            register(configuration, object : HookCallback() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val state = stateOf(param.thisObject) ?: return
+                    if (state.active) {
                         state.switchBar = null
                         state.switchRow = null
                         val adapter = Reflect.callMethod(state.list!!, "getAdapter")
                         if (adapter != null) Reflect.callMethod(adapter, "notifyDataSetChanged")
                     }
                 }
-            },
-        )
-        Hooks.hook(
-            resume,
-            object : HookCallback() {
-                override fun afterHookedMethod(p: MethodHookParam) {
-                    val state: SamsungSettingsUi.State? =
-                        Reflect.getAdditionalInstanceField(p.thisObject, SamsungSettingsUi.STATE)
-                            as SamsungSettingsUi.State?
-                    if (state != null) state.resume()
+            })
+            register(resume, object : HookCallback() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    stateOf(param.thisObject)?.resume()
                 }
-            },
-        )
-        Hooks.hook(
-            pause,
-            object : HookCallback() {
-                override fun beforeHookedMethod(p: MethodHookParam) {
-                    val state: SamsungSettingsUi.State? =
-                        Reflect.getAdditionalInstanceField(p.thisObject, SamsungSettingsUi.STATE)
-                            as SamsungSettingsUi.State?
-                    if (state != null) state.pause()
+            })
+            register(pause, object : HookCallback() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    stateOf(param.thisObject)?.pause()
                 }
-            },
-        )
-        Hooks.hook(
-            destroy,
-            object : HookCallback() {
-                override fun beforeHookedMethod(p: MethodHookParam) {
-                    val state: SamsungSettingsUi.State? =
-                        Reflect.getAdditionalInstanceField(p.thisObject, SamsungSettingsUi.STATE)
-                            as SamsungSettingsUi.State?
-                    if (state != null) {
-                        state.pause()
-                        state.destroy()
+            })
+            register(destroy, object : HookCallback() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    val owner = param.thisObject ?: return
+                    if (!fragment.isInstance(owner)) return
+                    try {
+                        val state = stateOf(owner) ?: return
+                        try {
+                            state.pause()
+                        } finally {
+                            state.destroy()
+                        }
+                    } finally {
+                        detachFragment(owner)
                     }
-                    liveFragments.remove(p.thisObject)
                 }
-            },
-        )
+            })
+        }
     }
 
     private fun instanceMethod(
@@ -315,9 +297,15 @@ object SamsungSettingsUi {
             return save(update)
         }
 
-        fun buildPages() {
-            manager = Reflect.callMethod(fragment, "getPreferenceManager")
+        private fun clearPages() {
+            screens.clear()
+            preferences.clear()
             masterPreferences.clear()
+        }
+
+        fun buildPages() {
+            clearPages()
+            manager = Reflect.callMethod(fragment, "getPreferenceManager")
             val home = screen("home")
             val groups =
                 arrayOf<Array<String?>?>(
@@ -501,8 +489,7 @@ object SamsungSettingsUi {
                 }
             title(strings.getText(title))
             Reflect.callMethod(fragment, "setPreferenceScreen", screens.get(name))
-            // The original list retains Samsung's divider, rounded corners, horizontal fill,
-            // floating-toolbar linkage, scroll behaviour and accessibility semantics.
+            // 仕切りや角丸、スクロール、ツールバー連動、読み上げには純正のリストを使う。
             list!!.post(Runnable { Reflect.callMethod(list!!, "scrollToPosition", 0) })
             refresh()
         }
@@ -537,22 +524,24 @@ object SamsungSettingsUi {
             }
             switchBar = null
             switchRow = null
-            masterPreferences.clear()
             list = null
         }
 
         fun destroy() {
-            if (active)
-                (host as Activity)
-                    .getOnBackInvokedDispatcher()
-                    .unregisterOnBackInvokedCallback(backCallback)
-            active = false
-            Reflect.setAdditionalInstanceField(host, SamsungSettingsUi.ACTIVITY_STATE, null)
-            // The fragment view is already destroyed here: never schedule a new preference bind.
-            switchBar = null
-            switchRow = null
-            masterPreferences.clear()
-            list = null
+            try {
+                if (active)
+                    (host as Activity)
+                        .getOnBackInvokedDispatcher()
+                        .unregisterOnBackInvokedCallback(backCallback)
+            } finally {
+                active = false
+                Reflect.setAdditionalInstanceField(host, SamsungSettingsUi.ACTIVITY_STATE, null)
+                // ビューはすでに破棄されているので、再表示を予約せずに参照だけを解放する。
+                switchBar = null
+                switchRow = null
+                clearPages()
+                list = null
+            }
         }
 
         fun save(update: Bundle?): Boolean {
