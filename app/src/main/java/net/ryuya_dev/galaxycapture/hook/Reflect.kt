@@ -14,7 +14,7 @@ import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 
-/** Cached reflection with the same overload ranking and exception boundary as the Java adapter. */
+/** メソッド候補の優先順位を維持してリフレクションの結果を再利用する。 */
 object Reflect {
     private data class FieldKey(val owner: Class<*>, val name: String)
 
@@ -66,7 +66,7 @@ object Reflect {
         )
     }
 
-    private fun field(target: Any, name: String): Field {
+    internal fun field(target: Any, name: String): Field {
         val owner = if (target is Class<*>) target else target.javaClass
         return fields.computeIfAbsent(FieldKey(owner, name)) {
             var type: Class<*>? = owner

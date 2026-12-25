@@ -15,8 +15,25 @@ import net.ryuya_dev.galaxycapture.hook.Hooks
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.Volatile
 import kotlin.jvm.JvmField
-import kotlin.math.log
 import kotlin.math.min
+
+/** 設定取得中の障害停止を優先し、古い応答で設定が戻るのを防ぐ。 */
+internal class RuntimeUpdates {
+    private var generation = 0L
+
+    @Synchronized fun begin(): Long = ++generation
+
+    @Synchronized fun apply(ticket: Long, action: () -> Unit): Boolean {
+        if (ticket != generation) return false
+        action()
+        return true
+    }
+
+    @Synchronized fun invalidate(action: () -> Unit) {
+        generation++
+        action()
+    }
+}
 
 class HookRuntime(c: Context, host: String?, configureSymbols: Boolean = true) {
     @JvmField val context: Context
@@ -41,8 +58,15 @@ class HookRuntime(c: Context, host: String?, configureSymbols: Boolean = true) {
         }
     }
 
+    private val updates = RuntimeUpdates()
+    private var lastResetEpoch = 0L
     private var configRetries: Int = 0
-    private val configRetry: Runnable = Runnable { this.reload() }
+    private val configRetry = Runnable { reload() }
+
+    internal fun canApplySelection(mode: Int): Boolean {
+        val current = options ?: return false
+        return !retired && SamsungSelection.canApply(mode, current, guard.allowed())
+    }
 
     private val thread = HandlerThread("GalaxyCaptureConfig")
     private val tasks = ReentrantLock()
@@ -68,6 +92,16 @@ class HookRuntime(c: Context, host: String?, configureSymbols: Boolean = true) {
         } finally {
             tasks.unlock()
         }
+    }
+
+    /** 初期化の途中で失敗した場合も、登録できたものを必ず解放する。 */
+    internal fun abortInitialization() {
+        retired = true
+        updates.invalidate {
+            options = Options.OFF
+            frameworkReady = false
+        }
+        tasks.withLock { closeRetiredWorker() }
     }
 
     internal fun closeRetiredWorker() {
@@ -96,61 +130,81 @@ class HookRuntime(c: Context, host: String?, configureSymbols: Boolean = true) {
     init {
         context = c
         if (configureSymbols) DexSymbols.configure(c)
+        guard = HostGuard(c, hostName)
         thread.start()
-        worker = object : Handler(thread.looper) {
-            override fun dispatchMessage(message: Message) {
-                tasks.withLock {
-                    if (!retired) super.dispatchMessage(message)
+        try {
+            worker = object : Handler(thread.looper) {
+                override fun dispatchMessage(message: Message) {
+                    tasks.withLock {
+                        if (!retired) super.dispatchMessage(message)
+                    }
                 }
             }
+        } catch (error: Throwable) {
+            thread.quit()
+            throw error
         }
-        guard = HostGuard(c, host!!)
-        fun updateReceiver() = object : BroadcastReceiver() {
-            override fun onReceive(c: Context?, i: Intent?) {
-                if (retired) return
-                worker.post {
+        fun register(action: String, permission: String?, flags: Int) {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(c: Context?, i: Intent?) {
+                    if (retired) return
                     configRetries = 0
-                    reload()
+                    worker.removeCallbacks(configRetry)
+                    worker.post(configRetry)
                 }
             }
+            c.registerReceiver(receiver, IntentFilter(action), permission, worker, flags)
+            ownReceiver(receiver)
         }
-        val optionsReceiver = updateReceiver()
-        c.registerReceiver(optionsReceiver, IntentFilter(HookRuntime.CONFIG_CHANGED),
-            ConfigProvider.PERMISSION, worker, Context.RECEIVER_EXPORTED)
-        receivers.add(optionsReceiver)
-        val unlockReceiver = updateReceiver()
-        c.registerReceiver(unlockReceiver, IntentFilter(Intent.ACTION_USER_UNLOCKED),
-            null, worker, Context.RECEIVER_NOT_EXPORTED)
-        receivers.add(unlockReceiver)
-        worker.post(Runnable { reload() })
+        try {
+            register(CONFIG_CHANGED, ConfigProvider.PERMISSION, Context.RECEIVER_EXPORTED)
+            register(Intent.ACTION_USER_UNLOCKED, null, Context.RECEIVER_NOT_EXPORTED)
+            check(worker.post(configRetry))
+        } catch (error: Throwable) {
+            abortInitialization()
+            throw error
+        }
     }
 
     private fun reload() {
+        val ticket = updates.begin()
         worker.removeCallbacks(configRetry)
-        if (
-            context.getSystemService<UserManager?>(UserManager::class.java)?.isUserUnlocked() !=
-                true
-        ) {
-            options = Options.OFF
-            notifyOptions()
-            return // USER_UNLOCKED resumes without polling encrypted storage.
-        }
         try {
-            val b = context.getContentResolver().call(ConfigProvider.URI!!, "config", null, null)
-            checkNotNull(b) { "Settings unavailable" }
-            configRetries = 0
-            guard.reset(b.getString("reset", ""))
-            frameworkReady = b != null && b.getBoolean("framework_ready", false)
-            options = if (guard.allowed()) Options.from(b) else Options.OFF
-            report(if (guard.allowed()) "Ready; " + options else "Stopped by crash protection")
+            if (context.getSystemService(UserManager::class.java)?.isUserUnlocked != true) {
+                updates.apply(ticket) {
+                    options = Options.OFF
+                    frameworkReady = false
+                }
+                return
+            }
+            // 設定取得の通信中はフック側の障害停止を待たせない。
+            val config = checkNotNull(context.contentResolver.call(ConfigProvider.URI!!, "config", null, null))
+            val next = Options.from(config)
+            val epoch = config.getLong(CrashGuard.RESET_EPOCH)
+            if (epoch > lastResetEpoch) {
+                CrashGuard.syncResetEpoch(context, hostName == "framework", epoch)
+                lastResetEpoch = epoch
+            }
+            updates.apply(ticket) {
+                if (retired) return@apply
+                configRetries = 0
+                guard.reset(config.getString("reset", ""))
+                val allowed = guard.allowed()
+                frameworkReady = allowed && config.getBoolean("framework_ready", false)
+                options = if (allowed) next else Options.OFF
+                report(if (allowed) "Ready; " + options else "Stopped by crash protection")
+            }
         } catch (error: Throwable) {
-            options = Options.OFF
-            report("Waiting for settings")
-            // The provider can start after an already-unlocked soft reboot. No root is needed.
-            if (configRetries < 7)
-                worker.postDelayed(configRetry, min(30000L, 1000L shl configRetries++))
+            updates.apply(ticket) {
+                if (retired) return@apply
+                options = Options.OFF
+                frameworkReady = false
+                report("Waiting for settings")
+                // ソフトリブート直後はプロバイダーがまだ準備できていない場合がある。
+                if (configRetries < 7) worker.postDelayed(configRetry, min(30000L, 1000L shl configRetries++))
+            }
         } finally {
-            notifyOptions()
+            if (!retired) notifyOptions()
         }
     }
 
@@ -166,8 +220,11 @@ class HookRuntime(c: Context, host: String?, configureSymbols: Boolean = true) {
     }
 
     fun fail(error: Throwable) {
-        options = Options.OFF
-        guard.fail()
+        updates.invalidate {
+            options = Options.OFF
+            frameworkReady = false
+            guard.fail()
+        }
         notifyOptions()
         Hooks.log("GalaxyCapture: stopped: " + error)
         report("Stopped after hook error: " + error.javaClass.getSimpleName())

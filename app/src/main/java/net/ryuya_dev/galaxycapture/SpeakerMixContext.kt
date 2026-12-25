@@ -2,7 +2,7 @@ package net.ryuya_dev.galaxycapture
 
 import kotlin.jvm.JvmStatic
 
-/* Restrict the branch override to one recorder's native mix callback on the current thread. */
+/** 現在のスレッドでミックス中のレコーダーだけを対象にする。 */
 object SpeakerMixContext {
     private val mixer: ThreadLocal<Any?> = ThreadLocal<Any?>()
 
@@ -15,8 +15,8 @@ object SpeakerMixContext {
 
     @JvmStatic
     fun restore(previous: Any?) {
-        if (previous == null) SpeakerMixContext.mixer.remove()
-        else SpeakerMixContext.mixer.set(previous)
+        // エントリーを再利用し、次のバッファでの再割り当てを避ける。
+        mixer.set(previous)
     }
 
     @JvmStatic

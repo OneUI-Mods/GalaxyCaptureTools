@@ -28,7 +28,7 @@ import kotlin.math.max
  *   プロセス名別ファイル (`guard_<sanitized_process>.properties`) を作成し、
  *   ホストアプリ自身の `filesDir` 権限は一切変更しない。
  * - すべての読み書きを `FileChannel.lock()` で排他制御し、複数プロセス競合を防止する。
- * - `framework` (`system_server`) 経路ではフック呼び出しスレッドでの同期 `fsync` を避け、
+ * - フレームワークおよび Samsung Capture ではフック呼び出し中の同期書き込みを避け、
  *   バックグラウンド専用単一スレッドへコアレス非同期永続化する。
  */
 class HostGuard internal constructor(
@@ -54,7 +54,7 @@ class HostGuard internal constructor(
     constructor(context: Context, host: String) : this(
         guardFile = resolveGuardFile(context, host),
         guardDir = resolveGuardFile(context, host).parentFile!!,
-        asyncPersistence = host == "framework",
+        asyncPersistence = host == "framework" || host == "samsung",
         persistenceExecutor = sharedIoExecutor,
         pidProvider = Process::myPid,
         nowProvider = System::currentTimeMillis,
@@ -76,6 +76,12 @@ class HostGuard internal constructor(
     )
 
     init {
+        synchronized(this) {
+            initialize()
+        }
+    }
+
+    private fun initialize() {
         try {
             loadStateLocked()
             val now = nowProvider()
@@ -107,7 +113,8 @@ class HostGuard internal constructor(
     }
 
     @Synchronized
-    fun canRetire() = !recordingActive && captureOperations == 0
+    fun canRetire() = !recordingActive && captureOperations == 0 &&
+        !flushScheduled.get() && pendingSnapshot.get() == null
 
     @Synchronized
     fun allowed(): Boolean = !blocked
@@ -118,7 +125,7 @@ class HostGuard internal constructor(
         state.setProperty("reset", token)
         state.setProperty("blocked", "false")
         state.setProperty("count", "0")
-        state.setProperty("active", "false")
+        state.setProperty("active", (recordingActive || captureOperations > 0).toString())
         state.remove("consumed")
         if (moduleVersion > 0) state.setProperty("module_version", moduleVersion.toString())
         if (hostVersion > 0L) state.setProperty("host_version", hostVersion.toString())
@@ -195,7 +202,7 @@ class HostGuard internal constructor(
     private fun persistState(forceSync: Boolean) {
         val snapshot = copyState()
         if (!forceSync) {
-            // system_server 経路では最新スナップショットへコアレスし、専用単一スレッドで書き込む。
+            // 最新の状態にまとめて専用の直列ワーカーで書き込む。
             pendingSnapshot.set(snapshot)
             if (flushScheduled.compareAndSet(false, true)) {
                 persistenceExecutor.execute { drainAsyncSaves() }
@@ -212,7 +219,14 @@ class HostGuard internal constructor(
                 try {
                     writeSnapshotLocked(snapshot)
                 } catch (_: Throwable) {
-                    blocked = true
+                    synchronized(this) {
+                        // 新しいリセットの保存が既に予約されていれば、その結果に従う。
+                        if (snapshot.getProperty("reset") == state.getProperty("reset")) {
+                            blocked = true
+                            state.setProperty("blocked", "true")
+                            if (pendingSnapshot.get() != null) pendingSnapshot.set(copyState())
+                        }
+                    }
                 }
             }
         } finally {

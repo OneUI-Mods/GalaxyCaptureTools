@@ -5,6 +5,7 @@ import android.app.Dialog
 import android.content.Context
 import android.content.DialogInterface
 import android.content.DialogInterface.OnDismissListener
+import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -13,6 +14,7 @@ import android.os.ResultReceiver
 import android.text.Editable
 import android.text.TextUtils.TruncateAt
 import android.text.TextWatcher
+import android.util.LruCache
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -48,10 +50,16 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.round
 
-/* Samsung-native recording choices and a separate, reversible target-selection dialog. */
+/** 純正の録画範囲選択と、元の画面へ戻れる対象選択ダイアログを扱う。 */
 object SamsungRecordingUi {
     private val states: MutableMap<Any?, WeakReference<SamsungRecordingUi.State?>?> =
         WeakHashMap<Any?, WeakReference<SamsungRecordingUi.State?>?>()
+    // ダイアログの弱参照が消えても、純正の全画面選択と混同しない。
+    private val customOwners = WeakHashMap<Any, Boolean>()
+
+    internal fun hasCustomSelection(owner: Any): Boolean =
+        customOwners[owner] == true || (state(owner)?.mode ?: 0) >= 2
+
     private val pendingRoots: MutableMap<Any?, WeakReference<View?>?> =
         WeakHashMap<Any?, WeakReference<View?>?>()
     private val main: Handler = Handler(Looper.getMainLooper())
@@ -67,6 +75,7 @@ object SamsungRecordingUi {
         main.removeCallbacksAndMessages(null)
         pendingRoots.clear()
         states.clear()
+        customOwners.clear()
     }
 
     @JvmStatic
@@ -77,8 +86,7 @@ object SamsungRecordingUi {
 
     @JvmStatic
     fun install(rt: HookRuntime, loader: ClassLoader?) {
-        // Configuration arrives off the UI thread. A cold-started popup can already be visible
-        // before the first read completes, so finish that popup when the settings become ready.
+        // 起動直後に先に表示されたダイアログにも設定取得後に選択肢を追加する。
         rt.onOptionsChanged(
             Runnable {
                 SamsungRecordingUi.main.post(
@@ -188,8 +196,7 @@ object SamsungRecordingUi {
         )
         parent!!.addView(area, index + 1, lp)
         original!!.setVisibility(View.GONE)
-        // Preserve the actual Samsung controls and their native graphics, typography and radio
-        // state.
+        // 純正の描画と選択状態を保つため既存のコントロールを使う。
         val modes = ArrayList<View?>()
         val fullClick = SamsungRecordingUi.listener(full)
         val partialClick = SamsungRecordingUi.listener(partial)
@@ -312,6 +319,7 @@ object SamsungRecordingUi {
                         if (mode == 1) partialClick!!.onClick(partial)
                         else fullClick!!.onClick(full)
                         s.mode = mode
+                        customOwners.remove(s.controller)
                         s.selected = null
                         s.selectedLabel = null
                         SamsungRecordingUi.refreshSelection(s)
@@ -353,13 +361,12 @@ object SamsungRecordingUi {
         mode: Int,
         selectFull: Runnable,
     ) {
-        if (s.picker != null || !rt.options!!.enabled || !rt.guard.allowed()) return
+        if (s.picker != null || !rt.canApplySelection(mode)) return
         try {
             val parent: Dialog? =
                 Reflect.getObjectField(s.controller, "mSoundSettingSuggestionPopup") as Dialog?
             if (parent == null || !parent.isShowing()) return
-            // Use the very same Samsung AlertDialog builder and theme as the recording start
-            // dialog.
+            // 録画開始ダイアログと同じビルダーとテーマを使う。
             val theme =
                 s.context
                     .getResources()
@@ -482,6 +489,7 @@ object SamsungRecordingUi {
                     decor.removeOnAttachStateChangeListener(lifecycle)
                     if (s.picker !== picker) return@OnDismissListener
                     s.picker = null
+                    s.icons.evictAll()
                     s.generation++
                     if (parentAttached[0] && decor.isAttachedToWindow()) {
                         parent.show()
@@ -518,8 +526,7 @@ object SamsungRecordingUi {
             )
             window.decorView.tag = "net.ryuya_dev.galaxyglass.capture_target"
             picker.show()
-            // hide() keeps Samsung's cancellation/service lifecycle intact; dismiss() would abort
-            // setup.
+            // 純正の設定処理が中止されないよう、閉じずに非表示にする。
             parent.hide()
 
             SamsungRecordingUi.load(rt, s, selectFull)
@@ -671,70 +678,62 @@ object SamsungRecordingUi {
                 }
 
                 override fun getView(position: Int, recycled: View?, parent: ViewGroup): View {
-                    val entry = filtered.get(position)
-                    val c = parent.getContext()
-                    val row = LinearLayout(c)
-                    row.setGravity(Gravity.CENTER_VERTICAL)
-                    row.setMinimumHeight(SamsungRecordingUi.dp(c, 64))
-                    row.setPadding(
-                        SamsungRecordingUi.dp(c, 4),
-                        SamsungRecordingUi.dp(c, 8),
-                        SamsungRecordingUi.dp(c, 4),
-                        SamsungRecordingUi.dp(c, 8),
-                    )
-                    SamsungRecordingUi.selectable(row)
-                    val icon = ImageView(c)
-                    try {
-                        icon.setImageDrawable(
-                            c.getPackageManager()
-                                .getApplicationIcon(entry!!.getString("package", ""))
-                        )
-                    } catch (ignored: Exception) {}
-                    row.addView(
-                        icon,
-                        android.widget.LinearLayout.LayoutParams(
-                            SamsungRecordingUi.dp(c, 36),
-                            SamsungRecordingUi.dp(c, 36),
-                        ),
-                    )
-                    val text = SamsungRecordingUi.nativeText(c, s.modes.get(0))
-                    val name = entry!!.getString("label", "")
-                    val detail = entry!!.getString("detail", "")
-                    text.setText(name + (if (detail.isEmpty()) "" else "\n" + detail))
-                    text.setTextSize(16f)
-                    text.setMaxLines(2)
-                    text.setEllipsize(TruncateAt.END)
-                    text.setPadding(SamsungRecordingUi.dp(c, 16), 0, SamsungRecordingUi.dp(c, 8), 0)
-                    row.addView(text, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
-                    val radio = RadioButton(c)
-                    val model: RadioButton? =
-                        Reflect.getObjectField(s.modes.get(0)!!, "radioButton") as RadioButton?
-                    radio.setButtonTintList(model!!.getButtonTintList())
-                    radio.setChecked(
-                        s.mode == s.pickerMode && s.selectedKey == entry!!.getString("key")
-                    )
-                    radio.setClickable(false)
-                    radio.setFocusable(false)
-                    radio.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO)
-                    row.addView(
-                        radio,
-                        android.widget.LinearLayout.LayoutParams(-2, SamsungRecordingUi.dp(c, 48)),
-                    )
-                    row.setOnClickListener(
-                        OnClickListener { v: View? ->
-                            selectFull.run()
-                            s.mode = s.pickerMode
-                            s.selected = entry!!.getString("id")
-                            s.selectedLabel = name
-                            s.selectedKey = entry!!.getString("key")
-                            SamsungRecordingUi.refreshSelection(s)
-                            if (s.picker != null) s!!.picker!!.dismiss()
-                        }
-                    )
+                    val entry = requireNotNull(filtered[position])
+                    val holder = recycled?.tag as? TargetRow ?: TargetRow(parent.context, s.modes[0])
+                    val row = holder.row
+                    val pkg = entry.getString("package", "")
+                    val icon = runCatching {
+                        s.icons.get(pkg)?.newDrawable(row.resources) ?: row.context.packageManager
+                            .getApplicationIcon(pkg).also { image ->
+                                image.constantState?.let { s.icons.put(pkg, it) }
+                            }
+                    }.getOrNull()
+                    holder.icon.setImageDrawable(icon)
+                    val name = entry.getString("label", "")
+                    val detail = entry.getString("detail", "")
+                    holder.text.text = if (detail.isEmpty()) name else name + "\n" + detail
+                    holder.radio.isChecked = s.mode == s.pickerMode && s.selectedKey == entry.getString("key")
+                    row.setOnClickListener {
+                        customOwners[s.controller] = true
+                        s.mode = s.pickerMode
+                        s.selected = entry.getString("id")
+                        s.selectedLabel = name
+                        s.selectedKey = entry.getString("key")
+                        selectFull.run()
+                        refreshSelection(s)
+                        s.picker?.dismiss()
+                    }
                     return row
                 }
             }
         )
+    }
+
+    private class TargetRow(context: Context, model: View?) {
+        val row = LinearLayout(context)
+        val icon = ImageView(context)
+        val text = nativeText(context, model)
+        val radio = RadioButton(context)
+
+        init {
+            row.tag = this
+            row.gravity = Gravity.CENTER_VERTICAL
+            row.minimumHeight = dp(context, 64)
+            row.setPadding(dp(context, 4), dp(context, 8), dp(context, 4), dp(context, 8))
+            selectable(row)
+            row.addView(icon, LinearLayout.LayoutParams(dp(context, 36), dp(context, 36)))
+            text.textSize = 16f
+            text.maxLines = 2
+            text.ellipsize = TruncateAt.END
+            text.setPadding(dp(context, 16), 0, dp(context, 8), 0)
+            row.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
+            val original = Reflect.getObjectField(requireNotNull(model), "radioButton") as RadioButton
+            radio.buttonTintList = original.buttonTintList
+            radio.isClickable = false
+            radio.isFocusable = false
+            radio.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            row.addView(radio, LinearLayout.LayoutParams(-2, dp(context, 48)))
+        }
     }
 
     @JvmStatic
@@ -779,6 +778,7 @@ object SamsungRecordingUi {
         @JvmField var picker: Dialog? = null
         @JvmField val modes: MutableList<View?>
         @JvmField val strings: Context
+        internal val icons = LruCache<String, Drawable.ConstantState>(48)
         @JvmField val entries: MutableList<Bundle?> = ArrayList<Bundle?>()
         @JvmField var selected: String? = null
         @JvmField var selectedLabel: String? = null

@@ -6,7 +6,7 @@ internal object DexKitConfig {
     val MODULE_VERSION
         get() = net.ryuya_dev.galaxycapture.BuildConfig.VERSION_CODE
 
-    const val PROFILE_HASH = "16bf56e3065758877698cbe078a09e9bec54a80b5a1a513b5adec43cef484199"
+    const val PROFILE_HASH = "585c8e545407aec4d2e4a7f192d54439a0d932e91c322696f9811716187b9c1e"
     val FEATURE_PREFIXES = setOf(net.ryuya_dev.galaxycapture.SamsungCaptureIdleTrim.RULE)
     val TARGETS = setOf("com.android.systemui", "com.samsung.android.app.smartcapture")
     val HOSTS = setOf("com.android.systemui", "com.samsung.android.app.smartcapture")

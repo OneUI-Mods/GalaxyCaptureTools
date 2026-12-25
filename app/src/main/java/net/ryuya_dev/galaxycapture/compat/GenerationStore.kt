@@ -24,32 +24,27 @@ class GenerationStore(
     data class Result(val state: String, val bindings: Map<String, String?> = emptyMap())
 
     /** 既存の完了済みキャッシュのみを読み取る。未完了や一時失敗は null を返す。 */
-    fun readExisting(generation: String): Result? {
-        val file = File(directory, digest(generation) + ".bin")
-        if (!file.exists()) return null
+    fun readExisting(generation: String): Result? = locked(generation) { file ->
+        if (!file.exists()) return@locked null
         val result = read(file)
-        if (result.state == "native-unavailable") return null
-        if (result.state == "interrupted" && retryAttempts(result) < MAX_RETRY_ATTEMPTS) return null
-        return if (result.state == "interrupted") Result("interrupted") else result
+        if (result.state == "native-unavailable") return@locked null
+        if (result.state == "interrupted" && retryAttempts(result) < MAX_RETRY_ATTEMPTS) return@locked null
+        if (result.state == "interrupted") Result("interrupted") else result
     }
 
-    private fun <T> locked(generation: String, block: (File) -> T): T {
-        // 他プロセスが同時にディレクトリを作成した場合に mkdirs が false を返すことがあるため再確認する。
+    private fun <T> locked(generation: String, block: (File) -> T): T =
+        withDirectoryLock { block(File(directory, digest(generation) + ".bin")) }
+
+    /** ディレクトリ全体で同じロックを使い、探索と清掃が別のファイルをロックする競合を防ぐ。 */
+    private fun <T> withDirectoryLock(block: () -> T): T {
         check(directory.isDirectory || directory.mkdirs() || directory.isDirectory) {
             "Cache directory unavailable"
         }
-        val key = digest(generation)
-        return synchronized(
-            locks.computeIfAbsent(File(directory, "$key.bin").absolutePath) { Any() },
-        ) {
-            FileChannel.open(
-                    File(directory, "$key.lock").toPath(),
-                    StandardOpenOption.CREATE,
-                    StandardOpenOption.WRITE,
-                )
-                .use { channel ->
-                    channel.lock().use { block(File(directory, "$key.bin")) }
-                }
+        val lock = File(directory, ".store.lock")
+        return synchronized(locks.computeIfAbsent(lock.absolutePath) { Any() }) {
+            FileChannel.open(lock.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+                channel.lock().use { block() }
+            }
         }
     }
 
@@ -93,7 +88,7 @@ class GenerationStore(
                     Result("failed")
                 } catch (_: LinkageError) {
                     // 一時的なネイティブロード失敗は永久固定せず、マーカーを削除して回復可能にする。
-                    file.delete()
+                    Files.deleteIfExists(file.toPath())
                     return@locked Result("native-unavailable")
                 }
             write(file, result)
@@ -157,7 +152,7 @@ class GenerationStore(
             }
             if (result.state == "native-unavailable") {
                 // 一時的なネイティブロード失敗はディスクに永久保存せずクレームのみ解放する。
-                file.delete()
+                Files.deleteIfExists(file.toPath())
                 return@locked true
             }
             write(file, result)
@@ -172,50 +167,44 @@ class GenerationStore(
             if (current.state != "interrupted" || current.bindings[KEY_CLAIM] != token) {
                 return@locked false
             }
-            file.delete()
+            Files.deleteIfExists(file.toPath())
             true
         }
 
-    /** 指定ダイジェスト集合以外の旧世代キャッシュファイル（`.bin` / `.lock` / `.tmp`）を削除する。 */
-    fun pruneExcept(keepDigests: Set<String>) {
-        val entries = directory.listFiles() ?: return
+    /** 固定のロックファイルは削除しない。外部の探索権は明示的なリセット時のみ破棄する。 */
+    private fun pruneLocked(keep: Set<String>, reset: Boolean) {
+        val entries = directory.listFiles() ?: throw IOException("Cache directory unreadable")
         for (entry in entries) {
             if (!entry.isFile) continue
-            val name = entry.name
-            val base =
-                when {
-                    name.endsWith(".bin.tmp") -> name.removeSuffix(".bin.tmp")
-                    name.endsWith(".bin") -> name.removeSuffix(".bin")
-                    name.endsWith(".lock") -> name.removeSuffix(".lock")
-                    else -> continue
+            if (!entry.name.endsWith(".bin") && !entry.name.endsWith(".bin.tmp")) continue
+            val digest = entry.name.removeSuffix(".tmp").removeSuffix(".bin")
+            if (digest in keep || !digestPattern.matches(digest)) continue
+            if (!reset && entry.name.endsWith(".bin")) {
+                val result = read(entry)
+                if (result.state == "interrupted" && KEY_CLAIM in result.bindings) {
+                    val claimed = result.bindings[KEY_CLAIMED_AT]?.toLongOrNull() ?: 0L
+                    if (clock() - claimed in 0 until claimTimeoutMs) continue
                 }
-            if (base !in keepDigests) {
-                runCatching { entry.delete() }
             }
+            Files.deleteIfExists(entry.toPath())
         }
     }
 
-    /** 複数ルールが同居するディレクトリで、最新 [maxEntries] 件を超える旧世代ファイルを掃除する。 */
-    fun pruneExcess(keepDigest: String, maxEntries: Int = 8) {
-        val bins =
-            directory.listFiles { file -> file.isFile && file.name.endsWith(".bin") }?.toList()
-                ?: return
-        val sorted = bins.sortedByDescending { it.lastModified() }
+    fun pruneExcept(keepDigests: Set<String>) = withDirectoryLock { pruneLocked(keepDigests, false) }
+
+    /** 複数のルールを共有するディレクトリでは、指定した件数まで新しい世代を残す。 */
+    fun pruneExcess(keepDigest: String, maxEntries: Int = 8) = withDirectoryLock {
+        val bins = directory.listFiles { file -> file.isFile && file.name.endsWith(".bin") }
+            ?: throw IOException("Cache directory unreadable")
         val keep = linkedSetOf(keepDigest)
-        for (file in sorted) {
+        for (file in bins.sortedByDescending { it.lastModified() }) {
             if (keep.size >= maxEntries) break
             keep += file.name.removeSuffix(".bin")
         }
-        pruneExcept(keep)
+        pruneLocked(keep, false)
     }
 
-    /** 保存済みキャッシュをすべて削除し、手動リセット等による再探索を可能にする。 */
-    fun clear() {
-        val entries = directory.listFiles() ?: return
-        for (entry in entries) {
-            if (entry.isFile) runCatching { entry.delete() }
-        }
-    }
+    fun clear() = withDirectoryLock { pruneLocked(emptySet(), true) }
 
     private fun retryAttempts(result: Result): Int =
         result.bindings[KEY_ATTEMPTS]?.toIntOrNull()?.coerceAtLeast(1) ?: 1
@@ -231,19 +220,24 @@ class GenerationStore(
     private fun write(file: File, result: Result) {
         val bytes = encode(result)
         val pending = File(file.parentFile, file.name + ".tmp")
-        FileOutputStream(pending).use { out ->
-            out.write(bytes)
-            out.fd.sync()
+        try {
+            FileOutputStream(pending).use { out ->
+                out.write(bytes)
+                out.fd.sync()
+            }
+            Files.move(
+                pending.toPath(),
+                file.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+        } finally {
+            if (pending.isFile) Files.deleteIfExists(pending.toPath())
         }
-        Files.move(
-            pending.toPath(),
-            file.toPath(),
-            StandardCopyOption.REPLACE_EXISTING,
-            StandardCopyOption.ATOMIC_MOVE,
-        )
     }
 
     companion object {
+        private val digestPattern = Regex("[0-9a-f]{64}")
         private val locks = java.util.concurrent.ConcurrentHashMap<String, Any>()
         const val MAX_BYTES = 16 * 1024 * 1024
         const val MAX_RETRY_ATTEMPTS = 3

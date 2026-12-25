@@ -3,7 +3,7 @@ package net.ryuya_dev.galaxycapture.hook
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Executable
 
-/** Before/after callbacks with the same failure isolation as the Java adapter. */
+/** 前後のコールバックで発生した例外を純正処理から切り離す。 */
 abstract class HookCallback {
     @Throws(Throwable::class) protected open fun beforeHookedMethod(param: MethodHookParam) {}
 
@@ -44,8 +44,9 @@ abstract class HookCallback {
         }
     }
 
+    /** 音声のような高頻度処理では直接チェーンを扱い、引数配列や補助マップの生成を避ける。 */
     @Throws(Throwable::class)
-    fun intercept(chain: XposedInterface.Chain): Any? {
+    open fun intercept(chain: XposedInterface.Chain): Any? {
         val param =
             MethodHookParam().apply {
                 method = chain.executable

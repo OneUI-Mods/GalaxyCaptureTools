@@ -12,13 +12,15 @@ internal class FirstUnlockGate {
     private val waiting = AtomicBoolean()
     private val subscription = AtomicReference<CancelHandle?>()
 
-    fun run(context: Context, ready: () -> Unit) {
+    fun run(context: Context, beforePreparation: () -> Unit = {}, ready: () -> Unit) {
+        if (!waiting.compareAndSet(false, true)) return
+        // 解除待ちとその後の非同期探索の両方で、先に作られたビューを追跡する。
+        beforePreparation()
         val host = context.applicationContext ?: context
         if (UnlockGate.isUnlocked(host)) {
             ready()
             return
         }
-        if (!waiting.compareAndSet(false, true)) return
         val handle = try {
             UnlockGate.whenUnlocked(host) {
                 if (subscription.getAndSet(CancelHandle.NO_OP) === CancelHandle.NO_OP) return@whenUnlocked

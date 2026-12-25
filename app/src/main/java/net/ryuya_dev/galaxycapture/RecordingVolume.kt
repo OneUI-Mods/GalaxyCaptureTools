@@ -1,16 +1,64 @@
 package net.ryuya_dev.galaxycapture
 
+import io.github.libxposed.api.XposedInterface.Chain
 import net.ryuya_dev.galaxycapture.hook.HookCallback
 import net.ryuya_dev.galaxycapture.hook.HookCallback.MethodHookParam
 import net.ryuya_dev.galaxycapture.hook.Hooks
 import net.ryuya_dev.galaxycapture.hook.Reflect
-import java.lang.Boolean as JavaBoolean
+import java.lang.reflect.Field
 import kotlin.jvm.JvmStatic
 
-/* Only Samsung recorder PCM is affected. Device output and input routing stay native. */
+/** 端末の音声経路は変えず、録画用の音声サンプルだけを調節する。 */
 object RecordingVolume {
     private const val LEVELS: String = "galaxycapture.audioLevels"
     private val mixedOwner: ThreadLocal<Any?> = ThreadLocal<Any?>()
+
+    private val unity: Any = 1f
+
+    /** 同種のバッファが続くため、毎回のリフレクション用の検索キー生成も省く。 */
+    private class AudioField(private val name: String) {
+        @Volatile private var cached: Field? = null
+
+        fun read(instance: Any): Any? {
+            val field = cached?.takeIf { it.declaringClass.isInstance(instance) }
+                ?: Reflect.field(instance, name).also { cached = it }
+            return field.get(instance)
+        }
+    }
+
+    private val ownerField = AudioField("pRecorder")
+    private val samplesField = AudioField("shortDataArr")
+    private val lengthsField = AudioField("readSize")
+
+    internal fun usesIndependentLevels(owner: Any?): Boolean = owner != null && owner === mixedOwner.get()
+
+    /** 音量補正とスピーカー再生判定を一度の純正呼び出しに限定し、再入時も外側の状態を復元する。 */
+    internal fun mix(chain: Chain, speaker: Boolean, levels: AudioLevels?, fail: (Throwable) -> Unit): Any? {
+        if (!speaker && levels == null) return chain.proceed()
+        val owner: Any
+        try {
+            owner = requireNotNull(ownerField.read(requireNotNull(chain.thisObject)))
+            if (levels != null) {
+                val buffer = requireNotNull(chain.getArg(0))
+                val samples = samplesField.read(buffer) as Array<*>
+                val lengths = lengthsField.read(buffer) as IntArray
+                AudioLevels.scale(samples[0] as ShortArray, lengths[0], levels.mic)
+                AudioLevels.scale(samples[1] as ShortArray, lengths[1], levels.media)
+            }
+        } catch (error: Throwable) {
+            fail(error)
+            return chain.proceed()
+        }
+        val previousVolume = mixedOwner.get()
+        val previousSpeaker = SpeakerMixContext.enter(if (speaker) owner else null)
+        mixedOwner.set(if (levels != null) owner else null)
+        try {
+            return chain.proceed()
+        } finally {
+            mixedOwner.set(previousVolume)
+            SpeakerMixContext.restore(previousSpeaker)
+        }
+    }
 
     @JvmStatic
     fun install(rt: HookRuntime, loader: ClassLoader?) {
@@ -27,7 +75,7 @@ object RecordingVolume {
                 "createAudioRecord",
                 object : HookCallback() {
                     override fun beforeHookedMethod(p: MethodHookParam) {
-                        // A route change may rebuild AudioRecord on the same recorder instance.
+                        // 音声経路が変わり同じ録画で再構築された場合も、開始時の値を使う。
                         if (
                             Reflect.getAdditionalInstanceField(
                                 p.thisObject,
@@ -43,49 +91,13 @@ object RecordingVolume {
                 },
             )
         }
-        val enhanced = Reflect.findClass(base + "EnhancedMicAudioRecorder", loader)
-        Hooks.hookAllMethods(
-            enhanced,
-            "mixShortArrToByteBuffer",
-            object : HookCallback() {
-                override fun beforeHookedMethod(p: MethodHookParam) {
-                    val levels = RecordingVolume.levels(rt, p.thisObject)
-                    if (levels == null) return
-                    try {
-                        val buffer: Any? = p!!.args!![0]
-                        val data: Array<ShortArray?>? =
-                            Reflect.getObjectField(buffer!!, "shortDataArr") as Array<ShortArray?>?
-                        val valid: IntArray? =
-                            Reflect.getObjectField(buffer!!, "readSize") as IntArray?
-                        AudioLevels.scale(data!![0]!!, valid!![0], levels.mic)
-                        AudioLevels.scale(data!![1]!!, valid!![1], levels.media)
-                        p.setObjectExtra("previousVolumeOwner", RecordingVolume.mixedOwner.get())
-                        p.setObjectExtra("volumeEntered", true)
-                        RecordingVolume.mixedOwner.set(
-                            Reflect.getObjectField(p.thisObject!!, "pRecorder")
-                        )
-                    } catch (e: Throwable) {
-                        rt.fail(e)
-                    }
-                }
-
-                override fun afterHookedMethod(p: MethodHookParam) {
-                    if (JavaBoolean.TRUE != p.getObjectExtra("volumeEntered")) return
-                    val previous = p.getObjectExtra("previousVolumeOwner")
-                    if (previous == null) RecordingVolume.mixedOwner.remove()
-                    else RecordingVolume.mixedOwner.set(previous)
-                }
-            },
-        )
-        // Samsung otherwise applies the device playback-volume table to the digital stream.
-        // Replace it only inside this recorder's mix callback when independent levels are enabled.
         Hooks.hookAllMethods(
             Reflect.findClass(base + "MP4Recorder", loader),
             "getAudioScale",
             object : HookCallback() {
-                override fun afterHookedMethod(p: MethodHookParam) {
-                    if (p.thisObject === RecordingVolume.mixedOwner.get() && rt.guard.allowed())
-                        p.setResult(1f)
+                override fun intercept(chain: Chain): Any? {
+                    val original = chain.proceed()
+                    return if (usesIndependentLevels(chain.thisObject) && rt.guard.allowed()) unity else original
                 }
             },
         )
@@ -93,32 +105,29 @@ object RecordingVolume {
             Reflect.findClass(base + "BaseAudioRecorder", loader),
             "putShortArrToByteBuffer",
             object : HookCallback() {
-                override fun beforeHookedMethod(p: MethodHookParam) {
-                    val levels = RecordingVolume.levels(rt, p.thisObject)
-                    if (levels == null) return
-                    val name = p.thisObject!!.javaClass.getSimpleName()
-                    if (name != "SystemAudioRecorder" && name != "MicAudioRecorder") return
+                override fun intercept(chain: Chain): Any? {
                     try {
-                        val data: Array<ShortArray?>? =
-                            Reflect.getObjectField(p!!.args!![0]!!, "shortDataArr")
-                                as Array<ShortArray?>?
-                        val valid: IntArray? =
-                            Reflect.getObjectField(p!!.args!![0]!!, "readSize") as IntArray?
-                        AudioLevels.scale(
-                            data!![0]!!,
-                            valid!![0],
-                            if (name == "SystemAudioRecorder") levels.media else levels.mic,
-                        )
-                    } catch (e: Throwable) {
-                        rt.fail(e)
+                        val recorder = chain.thisObject
+                        val levels = levels(rt, recorder)
+                        val name = recorder?.javaClass?.simpleName
+                        if (levels != null && (name == "SystemAudioRecorder" || name == "MicAudioRecorder")) {
+                            val buffer = requireNotNull(chain.getArg(0))
+                            val data = samplesField.read(buffer) as Array<*>
+                            val valid = lengthsField.read(buffer) as IntArray
+                            AudioLevels.scale(data[0] as ShortArray, valid[0],
+                                if (name == "SystemAudioRecorder") levels.media else levels.mic)
+                        }
+                    } catch (error: Throwable) {
+                        rt.fail(error)
                     }
+                    return chain.proceed()
                 }
             },
         )
     }
 
     @JvmStatic
-    private fun levels(rt: HookRuntime, recorder: Any?): AudioLevels? {
+    internal fun levels(rt: HookRuntime, recorder: Any?): AudioLevels? {
         val value: AudioLevels? =
             Reflect.getAdditionalInstanceField(recorder, RecordingVolume.LEVELS) as AudioLevels?
         return if (value != null && value.enabled && rt.guard.allowed()) value else null

@@ -22,6 +22,8 @@ internal object ScreenshotAnalysisQuota {
     const val REQUEST = "apply_screenshot_analysis_quota"
     private const val FLAG_NAME = "screenshot-analysis-quota-enabled"
     private const val RECOVERY_MARKER = "screenshot-analysis-quota-recovery-v1"
+    // 起動やグループ変更の直後だけ短く監視し、安定後は毎秒 2 回に抑える。
+    private const val STABLE_POLL_SECONDS = "0.5"
     private const val SCRIPT = "screenshot-analysis-quota.sh"
     private val workers = mutableMapOf<Int, java.lang.Process>()
     private val reloadGate = HotReloadGate()
@@ -170,7 +172,7 @@ internal object ScreenshotAnalysisQuota {
         var root: java.lang.Process? = null
         try {
             flag.createNewFile()
-            val process = ProcessBuilder("su", "-c", "sh -s -- $pid $uid ${quote(flag)}")
+            val process = ProcessBuilder("su", "-c", "sh -s -- $pid $uid ${quote(flag)} $STABLE_POLL_SECONDS")
                 .redirectErrorStream(true).start()
             root = process
             context.assets.open(SCRIPT).use { source -> process.outputStream.use { source.copyTo(it) } }

@@ -30,10 +30,52 @@ import kotlin.jvm.JvmStatic
 import kotlin.math.log
 import kotlin.math.min
 
-/*
- * Moves the actual Samsung recording chip, including its native gesture detector and stop dialog.
- */
+/** ジェスチャーや停止ダイアログを保ったまま純正の録画チップを移す。 */
 class RightRecordingIndicator private constructor(runtime: HookRuntime) {
+    /** ロック解除前はビューを操作せず、所有者ごとに最新の関連付けだけを弱参照で記録する。 */
+    internal class EarlyChips private constructor() {
+        private val chips = WeakHashMap<Any, WeakReference<View>>()
+        private var handles = emptySet<HookCallback.Unhook>()
+
+        fun take(): Array<Array<WeakReference<*>>> {
+            handles.forEach { runCatching { it.unhook() } }
+            handles = emptySet()
+            return chips.snapshotPairs().map { (owner, view) ->
+                arrayOf<WeakReference<*>>(WeakReference(owner), view)
+            }.toTypedArray().also { chips.clear() }
+        }
+
+        private fun install(loader: ClassLoader) {
+            val fragment = Build.VERSION.SDK_INT == 36
+            val name = if (fragment) "com.android.systemui.statusbar.phone.fragment.CollapsedStatusBarFragment"
+                else "com.android.systemui.statusbar.phone.ongoingcast.SamsungOngoingCastController"
+            val type = Class.forName(name, false, loader)
+            val bind = if (fragment) type.getDeclaredMethod("onViewCreated", View::class.java, Bundle::class.java)
+                else type.getDeclaredMethod("setChipView", View::class.java)
+            handles = Hooks.registerHooks { register ->
+                register(bind, object : HookCallback() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        val owner = param.thisObject ?: return
+                        if (param.hasThrowable()) return
+                        val view = param.args.firstOrNull() as? View
+                        if (view == null) chips.remove(owner) else chips[owner] = WeakReference(view)
+                    }
+                })
+                if (fragment) register(type.getDeclaredMethod("onDestroyView"), object : HookCallback() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        chips.remove(param.thisObject)
+                    }
+                })
+            }
+        }
+
+        companion object {
+            fun observe(loader: ClassLoader): EarlyChips? = runCatching {
+                EarlyChips().also { it.install(loader) }
+            }.onFailure { Hooks.log("GalaxyCapture early chip unavailable: " + it.javaClass.simpleName) }.getOrNull()
+        }
+    }
+
     private val rt: HookRuntime
     private val main: Handler = Handler(Looper.getMainLooper())
     private val states: MutableMap<Any?, RightRecordingIndicator.State?> =
@@ -60,7 +102,7 @@ class RightRecordingIndicator private constructor(runtime: HookRuntime) {
         }
     }
 
-    /* Preserves the Android 16 Fragment lifecycle and binding contract. */
+    /* Android 16 ではフラグメントの生存期間に合わせて管理する。 */
     @Throws(Exception::class)
     private fun installAndroid16(loader: ClassLoader?) {
         val fragment =
@@ -183,7 +225,7 @@ class RightRecordingIndicator private constructor(runtime: HookRuntime) {
         }
     }
 
-    /* Android 17 binds the native chip through its controller instead of the removed Fragment. */
+    /* Android 17 ではコントローラーから純正のチップを取得する。 */
     @Throws(Exception::class)
     private fun installAndroid17(loader: ClassLoader?) {
         val controller =
@@ -297,7 +339,6 @@ class RightRecordingIndicator private constructor(runtime: HookRuntime) {
             val pair = item as? Array<*> ?: continue
             val owner = (pair.getOrNull(0) as? WeakReference<*>)?.get() ?: continue
             val chip = (pair.getOrNull(1) as? WeakReference<*>)?.get() as? View ?: continue
-            if (!chip.isAttachedToWindow) continue
             if (android16Controller != null) bindAndroid16(owner)
             else observeAndroid17(owner, chip)
         }
@@ -342,7 +383,7 @@ class RightRecordingIndicator private constructor(runtime: HookRuntime) {
                     override fun onViewAttachedToWindow(view: View) {}
 
                     override fun onViewDetachedFromWindow(view: View) {
-                        // Moving the chip between its native containers also dispatches a detach.
+                        // チップの移動中にも切り離しが通知される。
                         if (state.moving) return
                         val boundOwner = state.owner.get()
                         state.destroy()
@@ -455,8 +496,7 @@ class RightRecordingIndicator private constructor(runtime: HookRuntime) {
         }
 
         fun nativeUpdated() {
-            // updateAll has already installed the native click listener and visibility.
-            // Reparent in the same main-thread call, before the first visible frame.
+            // 純正のクリック処理と表示状態が確定した直後、初回描画の前に移す。
             if (Looper.myLooper() == Looper.getMainLooper()) apply() else queue()
         }
 
@@ -466,8 +506,7 @@ class RightRecordingIndicator private constructor(runtime: HookRuntime) {
             main.removeCallbacks(apply)
             apply()
             val bar = root.get()
-            // If attachment or a layout event moved the chip during this traversal,
-            // wait for its new parent to measure it. Never render the old left layout.
+            // 配置中に移動した場合は新しい親の計測を待ち、移動前の位置で描画しない。
             return parentRevision == revision || bar == null || !bar.isLayoutRequested()
         }
 
@@ -535,8 +574,7 @@ class RightRecordingIndicator private constructor(runtime: HookRuntime) {
                     } finally {
                         moving = false
                     }
-                    // It is the identical View instance; no click listener, clock or dialog is
-                    // replaced.
+                    // 同じビューを使い、クリック処理や時計、ダイアログを保持する。
                     queue()
                     report("right; nativeView=true; nativeClick=true")
                 } else if (
@@ -582,8 +620,7 @@ class RightRecordingIndicator private constructor(runtime: HookRuntime) {
                 }
                 moved = false
             } catch (error: Throwable) {
-                // Preserve the interactive view even if an external layout changes during
-                // restoration.
+                // 復元中に外部から配置が変更されても操作用のビューを残す。
                 if (view.getParent() == null && end != null) {
                     try {
                         end.addView(view)

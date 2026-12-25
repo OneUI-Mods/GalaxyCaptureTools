@@ -14,6 +14,16 @@ import java.util.concurrent.TimeUnit
 
 /** フック登録時の起動失敗を記録する。録画・撮影中の保護は引き続き [HostGuard] が担当する。 */
 internal object CrashGuard {
+    const val REMOTE_GROUP = "capture_guard"
+    const val RESET_EPOCH = "resetEpoch"
+    const val INITIAL_EPOCH = 1L
+
+    fun nextEpoch(previous: Long, now: Long = System.currentTimeMillis()): Long =
+        maxOf(INITIAL_EPOCH + 1, previous + 1, now)
+
+    /** 初回ロック解除前でも読めるフレームワーク側の値を使う。取得不能時は既存の保護を維持する。 */
+    fun startupEpoch(read: () -> Long): Long = runCatching { read().coerceAtLeast(INITIAL_EPOCH) }.getOrDefault(0L)
+
     const val DEFAULT_SYSTEM_PATH = "/data/system/galaxycapture_system_guard.properties"
     private const val LOG_TAG = "GalaxyCapture"
     private val systemGuard = SystemServerCrashGuard(DEFAULT_SYSTEM_PATH, LOG_TAG)
@@ -26,19 +36,23 @@ internal object CrashGuard {
     private fun appGuard(fileName: String) =
         appGuards.computeIfAbsent(fileName) { AppCrashGuard(it, LOG_TAG) }
 
+    /** 解除前の先行監視と、解除後の本登録・設定同期で同じファイルを参照する。 */
+    private fun guardContext(context: Context): Context =
+        if (context.isDeviceProtectedStorage) context else context.createDeviceProtectedStorageContext()
+
     fun beginAppAttempt(
         context: Context,
         processName: String = Application.getProcessName(),
         moduleVersion: Int = BuildConfig.VERSION_CODE,
         resetEpoch: Long = 0L,
-    ): Boolean = appGuard(appFileName(processName)).beginAttempt(context, moduleVersion, resetEpoch)
+    ): Boolean = appGuard(appFileName(processName)).beginAttempt(guardContext(context), moduleVersion, resetEpoch)
 
     fun markAppHealthy(
         context: Context,
         processName: String = Application.getProcessName(),
         moduleVersion: Int = BuildConfig.VERSION_CODE,
         resetEpoch: Long = 0L,
-    ) = appGuard(appFileName(processName)).markHealthy(context, moduleVersion, resetEpoch)
+    ) = appGuard(appFileName(processName)).markHealthy(guardContext(context), moduleVersion, resetEpoch)
 
     internal fun beginAppAttempt(
         file: File,
@@ -70,8 +84,20 @@ internal object CrashGuard {
         file: File = File(DEFAULT_SYSTEM_PATH),
     ) = systemGuard.markHealthy(moduleVersion, fingerprint, resetEpoch, file)
 
+    fun syncResetEpoch(context: Context, systemServer: Boolean, epoch: Long) {
+        if (epoch <= INITIAL_EPOCH) return
+        if (systemServer) {
+            systemGuard.syncResetEpoch(BuildConfig.VERSION_CODE, epoch)
+        } else {
+            appGuard(appFileName(Application.getProcessName())).syncResetEpoch(guardContext(context), BuildConfig.VERSION_CODE, epoch)
+        }
+    }
+
     @Synchronized
-    fun scheduleSystemServerHealthy(delayMs: Long = CrashGuardPolicy.DEFAULT_SYSTEM_HEALTHY_DELAY_MS) {
+    fun scheduleSystemServerHealthy(
+        resetEpoch: Long,
+        delayMs: Long = CrashGuardPolicy.DEFAULT_SYSTEM_HEALTHY_DELAY_MS,
+    ) {
         cancelPendingSystemServerHealthy()
         val executor = Executors.newSingleThreadScheduledExecutor { task ->
             Thread(task, "GalaxyCapture-healthy").apply { isDaemon = true }
@@ -83,7 +109,7 @@ internal object CrashGuard {
                 if (healthyExecutor === executor) {
                     healthyExecutor = null
                     executor.shutdown()
-                    markSystemServerHealthy()
+                    markSystemServerHealthy(resetEpoch = resetEpoch)
                 }
             }
         }, delayMs, TimeUnit.MILLISECONDS)

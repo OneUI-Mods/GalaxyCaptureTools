@@ -3,6 +3,8 @@
 operation=$1
 expected_uid=$2
 enabled_flag=$3
+stable_interval=${4:-0.5}
+case "$stable_interval" in 0.5|1) ;; *) exit 2 ;; esac
 target=com.samsung.android.app.smartcapture:ondemandscreenshotworker
 cpu_mount=/dev/cpuctl
 period=20000
@@ -134,8 +136,17 @@ printf 'READY %s/%s\n' "$quota" "$period"
 exec >/dev/null 2>&1
 # Android が処理中に CPU プロファイルを切り替えたら、
 # 同じワーカーが動作中で設定も有効な間だけ新しいグループに付け直す。
+fast_checks=10
 while [ -f "$enabled_flag" ] && [ "$(process_start "$pid" 2>/dev/null)" = "$start" ]; do
     group="$(cpu_group 2>/dev/null)" || break
-    if [ "$group" != "$current_path" ]; then attach "$group" || break; fi
-    sleep 0.05
+    if [ "$group" != "$current_path" ]; then
+        attach "$group" || break
+        fast_checks=10
+    fi
+    if [ "$fast_checks" -gt 0 ]; then
+        fast_checks=$((fast_checks - 1))
+        sleep 0.1
+    else
+        sleep "$stable_interval"
+    fi
 done

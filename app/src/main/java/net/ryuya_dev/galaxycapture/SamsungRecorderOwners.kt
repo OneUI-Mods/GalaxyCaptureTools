@@ -10,7 +10,7 @@ import java.lang.reflect.Method
 import java.util.Collections
 import java.util.IdentityHashMap
 
-/** The service outlives the recording dialog and owns the native recording pipeline. */
+/** 録画ダイアログが閉じた後もサービスの終了まで監視する。 */
 internal class SamsungRecorderOwners private constructor() {
     private val running = Collections.newSetFromMap(IdentityHashMap<Service, Boolean>())
 
@@ -30,7 +30,7 @@ internal class SamsungRecorderOwners private constructor() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         if (created && !param.hasThrowable()) return
                         val service = param.thisObject as? Service ?: return
-                        // A failed onDestroy does not establish release of the native recording.
+                        // 破棄が失敗したときは録画終了とみなさない。
                         if (!created && param.hasThrowable()) return
                         running.remove(service)
                     }
@@ -47,6 +47,9 @@ internal class SamsungRecorderOwners private constructor() {
     }
 
     companion object {
+        fun canRetire(recordingProcess: Boolean, idle: Boolean?): Boolean =
+            if (recordingProcess) idle == true else idle != false
+
         const val PACKAGE = "com.samsung.android.app.smartcapture"
         const val PROCESS = "$PACKAGE:screenrecorder"
         private val serviceNames = listOf(

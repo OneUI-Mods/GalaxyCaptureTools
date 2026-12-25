@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.projection.MediaProjection
 import android.os.Bundle
 import android.os.ResultReceiver
+import io.github.libxposed.api.XposedInterface.Chain
 import net.ryuya_dev.galaxycapture.hook.HookCallback
 import net.ryuya_dev.galaxycapture.hook.HookCallback.MethodHookParam
 import net.ryuya_dev.galaxycapture.hook.Hooks
@@ -137,8 +138,7 @@ object AudioScope {
                 }
             },
         )
-        // Enter Samsung's existing digital-mix branch only inside its audio-buffer callback.
-        // Never change routing, preferred input, or the actual headphone connection state.
+        // 純正のデジタルミックス処理中だけ再生音を含め、実際の音声経路を変更しない。
         val ownerClass =
             Reflect.findClass(
                 "com.samsung.android.app.smartcapture.screenrecorder.recorder.core.MP4Recorder",
@@ -148,8 +148,9 @@ object AudioScope {
             ownerClass,
             "isPlugging",
             object : HookCallback() {
-                override fun afterHookedMethod(p: MethodHookParam) {
-                    if (SpeakerMixContext.includePlayback(p.thisObject)) p.setResult(true)
+                override fun intercept(chain: Chain): Any? {
+                    val original = chain.proceed()
+                    return if (SpeakerMixContext.includePlayback(chain.thisObject)) true else original
                 }
             },
         )
@@ -165,27 +166,13 @@ object AudioScope {
             ),
             ByteBuffer::class.java,
             object : HookCallback() {
-                override fun beforeHookedMethod(p: MethodHookParam) {
-                    if (
-                        JavaBoolean.TRUE !=
-                            Reflect.getAdditionalInstanceField(
-                                p.thisObject,
-                                AudioScope.SPEAKER_MEDIA,
-                            )
-                    )
-                        return
-                    try {
-                        val owner = Reflect.getObjectField(p.thisObject!!, "pRecorder")
-                        p.setObjectExtra("previousMixer", SpeakerMixContext.enter(owner))
-                        p.setObjectExtra("speakerMedia", true)
-                    } catch (error: Throwable) {
-                        rt.fail(error)
-                    }
-                }
+                private val onFailure = rt::fail
 
-                override fun afterHookedMethod(p: MethodHookParam) {
-                    if (JavaBoolean.TRUE == p.getObjectExtra("speakerMedia"))
-                        SpeakerMixContext.restore(p.getObjectExtra("previousMixer"))
+                override fun intercept(chain: Chain): Any? {
+                    if (!rt.guard.allowed()) return chain.proceed()
+                    val recorder = chain.thisObject
+                    val speaker = Reflect.getAdditionalInstanceField(recorder, SPEAKER_MEDIA) == true
+                    return RecordingVolume.mix(chain, speaker, RecordingVolume.levels(rt, recorder), onFailure)
                 }
             },
         )

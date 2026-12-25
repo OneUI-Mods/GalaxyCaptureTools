@@ -100,7 +100,7 @@ internal object SamsungCaptureIdleTrim {
                     onDestroy,
                     object : HookCallback() {
                         override fun afterHookedMethod(param: MethodHookParam) {
-                            controller.scheduleTrim()
+                            if (!param.hasThrowable()) controller.scheduleTrim()
                         }
                     },
                 )
@@ -114,9 +114,8 @@ internal object SamsungCaptureIdleTrim {
                         }
                     },
                 )
-                // 起動時点でUIサービスが未稼働かつ設定ONなら、待機中GPUメモリも解放対象とする。
+                // 登録時点では既存サービスの稼働状況が不明なので、終了を確認するまで待つ。
                 Hooks.log("GalaxyCapture idle GPU trim ready: $serviceName")
-                controller.scheduleIfIdle()
                 installed = true
             } catch (error: Throwable) {
                 Hooks.log(
@@ -134,11 +133,11 @@ internal object SamsungCaptureIdleTrim {
         private val runtime: HookRuntime,
         private val main: Handler,
     ) {
-        @Volatile private var active: Boolean = false
+        @Volatile private var active: Boolean? = null
         @Volatile private var retired: Boolean = false
 
         private val trimTask = Runnable {
-            if (retired || active) return@Runnable
+            if (retired || active != false) return@Runnable
             val options = runtime.options
             if (options?.enabled != true || !options.samsungCaptureIdleTrim) return@Runnable
             performGpuTrim()
@@ -151,15 +150,11 @@ internal object SamsungCaptureIdleTrim {
 
         fun scheduleTrim() {
             active = false
-            if (retired) return
-            val options = runtime.options
-            if (options?.enabled != true || !options.samsungCaptureIdleTrim) return
-            main.removeCallbacks(trimTask)
-            main.postDelayed(trimTask, TRIM_DELAY_MS)
+            scheduleIfIdle()
         }
 
         fun scheduleIfIdle() {
-            if (retired || active) return
+            if (retired || active != false) return
             val options = runtime.options
             if (options?.enabled != true || !options.samsungCaptureIdleTrim) return
             main.removeCallbacks(trimTask)

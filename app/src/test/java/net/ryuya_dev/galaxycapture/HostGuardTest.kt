@@ -205,4 +205,46 @@ class HostGuardTest {
             pool.shutdownNow()
         }
     }
+
+    @Test
+    fun recordingArmAndFinishStayOffCallerAndDoNotRaceRetirement() = withTempDir { dir ->
+        val writes = mutableListOf<Runnable>()
+        val file = File(dir, "guard.properties")
+        val guard = HostGuard(
+            file, dir, true, Executor { writes.add(it) }, { 123 }, { 2000L }, 81, 1L, "host",
+        ) { _, _, _ -> RestartLedger.ExitVerdict.UNKNOWN to 0L }
+        writes.removeAt(0).run()
+        val before = file.readBytes()
+        guard.arm()
+        assertArrayEquals(before, file.readBytes())
+        assertFalse(guard.canRetire())
+        assertEquals(1, writes.size)
+        writes.removeAt(0).run()
+        assertTrue(file.readText().contains("active=true"))
+        guard.finish()
+        assertFalse(guard.canRetire())
+        writes.removeAt(0).run()
+        assertTrue(file.readText().contains("active=false"))
+        assertTrue(guard.canRetire())
+    }
+
+    @Test
+    fun failedBackgroundSaveBlocksUntilANewReset() = withTempDir { dir ->
+        val writes = mutableListOf<Runnable>()
+        val parent = File(dir, "guard")
+        parent.writeText("一時的に保存できない状態")
+        val guard = HostGuard(
+            File(parent, "guard.properties"), parent, true, Executor { writes.add(it) },
+            { 123 }, { 2000L }, 81, 1L, "host",
+        ) { _, _, _ -> RestartLedger.ExitVerdict.UNKNOWN to 0L }
+        writes.removeAt(0).run()
+        assertFalse(guard.allowed())
+        parent.delete()
+        guard.reset("new")
+        writes.removeAt(0).run()
+        assertTrue(guard.allowed())
+        guard.fail()
+        guard.reset("new")
+        assertFalse(guard.allowed())
+    }
 }

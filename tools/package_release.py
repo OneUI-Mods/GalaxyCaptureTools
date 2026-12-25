@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build, validate, sign, and package a release APK. Never distributes a debug APK."""
+"""配布用のリリース APK をビルドし、署名と内容を検証する。"""
 import argparse
 import hashlib
 import json
@@ -39,6 +39,9 @@ def validate(apk, aapt):
 
     with zipfile.ZipFile(apk) as archive:
         names = set(archive.namelist())
+        if any(re.fullmatch(r"META-INF/(?:MANIFEST\.MF|SIG-[^/]+|[^/]+\.(?:SF|RSA|DSA|EC))", name, re.I)
+               for name in names):
+            raise RuntimeError("Unexpected JAR signature metadata in release APK.")
         if "assets/xposed_init" in names:
             raise RuntimeError("Legacy module entry must not be packaged.")
         meta = "META-INF/xposed/"
@@ -102,7 +105,7 @@ def main():
             raise RuntimeError(
                 f"Missing signing material: {name}; see docs/releasing.md."
             )
-    # The source download must describe the exact application being built.
+    # 配布するソースとビルド対象に差分がないことを確認する。
     if run(
         "git", "ls-files", "--others", "--exclude-standard", "--", "app", capture=True
     ).stdout:

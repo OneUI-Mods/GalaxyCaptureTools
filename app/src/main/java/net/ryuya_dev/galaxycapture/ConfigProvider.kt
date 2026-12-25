@@ -34,7 +34,12 @@ class ConfigProvider : ContentProvider() {
         }
         val c = getContext()
         if (c == null) return Bundle.EMPTY
+        val uid = Binder.getCallingUid()
         if (method == "config") {
+            if (!StatusHostResolver.canReadConfig(uid, c.applicationInfo.uid, callingPackage,
+                    c.packageManager.getPackagesForUid(uid))) {
+                throw SecurityException("Unsupported configuration caller")
+            }
             val p = c.getSharedPreferences("config", 0)
             val b = Bundle()
             for (setting in CaptureSettings.all()) b.putBoolean(
@@ -46,6 +51,7 @@ class ConfigProvider : ContentProvider() {
                 AudioLevels.clamp(p.getInt(k, 100)),
             )
             b.putString("reset", p.getString("reset", ""))
+            b.putLong(CrashGuard.RESET_EPOCH, p.getLong(CrashGuard.RESET_EPOCH, CrashGuard.INITIAL_EPOCH))
             val status = c.getSharedPreferences("status", 0)
             val boot =
                 Global.getInt(
@@ -62,7 +68,6 @@ class ConfigProvider : ContentProvider() {
             )
             return b
         }
-        val uid = Binder.getCallingUid()
         if (method == ScreenshotAnalysisQuota.REQUEST) {
             val pid = Binder.getCallingPid()
             val applied = ScreenshotAnalysisQuota.applyToCaller(c, uid, pid)
@@ -82,7 +87,7 @@ class ConfigProvider : ContentProvider() {
                     .contains("com.samsung.android.app.smartcapture") &&
                 data != null
         ) {
-            // Only Samsung Capture can write the explicit user-facing setting allowlist.
+            // 純正設定画面にはユーザーが変更できる項目だけを許可する。
             val edit = c.getSharedPreferences("config", 0).edit()
             for (key in arrayOf<String>("media_volume", "mic_volume")) if (data.containsKey(key))
                 edit.putInt(key, AudioLevels.clamp(data.getInt(key)))
@@ -164,6 +169,17 @@ internal object StatusHostResolver {
     private const val SYSTEM_UI_PACKAGE: String = "com.android.systemui"
     private const val SMART_CAPTURE_PACKAGE: String = "com.samsung.android.app.smartcapture"
     private const val FRAMEWORK_PACKAGE: String = "android"
+
+    /** 共有 UID の別アプリからの呼び出しは拒否する。 */
+    fun canReadConfig(uid: Int, ownUid: Int, callingPackage: String?, packagesForUid: Array<String>?): Boolean {
+        if (uid == ownUid) return callingPackage == null || callingPackage == BuildConfig.APPLICATION_ID
+        if (callingPackage == null || callingPackage !in packagesForUid.orEmpty()) return false
+        return when (callingPackage) {
+            FRAMEWORK_PACKAGE -> uid == 1000
+            SYSTEM_UI_PACKAGE, SMART_CAPTURE_PACKAGE -> uid / 100000 == ownUid / 100000
+            else -> false
+        }
+    }
 
     fun resolveStatusHost(
         uid: Int,

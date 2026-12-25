@@ -5,7 +5,7 @@ import android.content.Intent
 import android.os.UserManager
 import kotlin.jvm.JvmStatic
 
-/* CE settings stay untouched until unlock; reboot never overrides OFF or crash protection. */
+/** 初回ロック解除後に限り、設定を変えずにホストへ再読み込みを通知する。 */
 object Startup {
     @JvmStatic
     fun restore(context: Context, fromBoot: Boolean = true) {
@@ -15,8 +15,8 @@ object Startup {
         )
             return
         if (fromBoot && !BootSettings.enabled(context)) return
-        context.getSharedPreferences("config", Context.MODE_PRIVATE) // Start the settings process.
-        Startup.notifyHosts(context)
+        FrameworkServiceConnection.publishReset(context)
+        notifyHosts(context)
     }
 
     @JvmStatic

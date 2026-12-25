@@ -27,6 +27,35 @@ import java.util.LinkedHashMap
 import kotlin.jvm.JvmField
 import kotlin.jvm.JvmStatic
 
+/** ページ遷移や破棄で無効になった予約は、既に取り出された場合も実行しない。 */
+internal class DeferredListAction<T : Any>(
+    private val post: (T, Runnable) -> Boolean,
+    private val remove: (T, Runnable) -> Unit,
+) {
+    private var pending: Pair<T, Runnable>? = null
+
+    fun cancel() {
+        val (view, task) = pending ?: return
+        pending = null
+        remove(view, task)
+    }
+
+    fun schedule(view: T, current: () -> T?, attached: (T) -> Boolean, action: (T) -> Unit) {
+        cancel()
+        val task = object : Runnable {
+            override fun run() {
+                if (pending?.second !== this) return
+                pending = null
+                runCatching {
+                    if (view === current() && attached(view)) action(view)
+                }.onFailure { Hooks.log("GalaxyCapture list unavailable: " + it.javaClass.simpleName) }
+            }
+        }
+        pending = view to task
+        if (!post(view, task)) pending = null
+    }
+}
+
 /** 純正の設定リストやツールバー、余白、角丸をそのまま使って設定ページを表示する。 */
 object SamsungSettingsUi {
     private const val STATE: String = "galaxycapture.settings"
@@ -109,7 +138,7 @@ object SamsungSettingsUi {
                     if (state.active) {
                         state.switchBar = null
                         state.switchRow = null
-                        val adapter = Reflect.callMethod(state.list!!, "getAdapter")
+                        val adapter = Reflect.callMethod(state.list ?: return, "getAdapter")
                         if (adapter != null) Reflect.callMethod(adapter, "notifyDataSetChanged")
                     }
                 }
@@ -192,6 +221,19 @@ object SamsungSettingsUi {
         @JvmField var manager: Any? = null
         @JvmField var originalScreen: Any? = null
         @JvmField var list: View? = null
+        private val deferredList = DeferredListAction<View>(View::post) { view, task -> view.removeCallbacks(task) }
+
+        private fun postListAction(expectedActive: Boolean, action: (View, Any) -> Unit) {
+            val view = list ?: return
+            deferredList.schedule(view, current = {
+                if (active != expectedActive || (expectedActive && list !== view)) null
+                else Reflect.callMethod(fragment, "getListView") as? View
+            }, attached = { it.isAttachedToWindow }) { current ->
+                val manager = Reflect.callMethod(current, "getLayoutManager") ?: return@schedule
+                action(current, manager)
+            }
+        }
+
         @JvmField var switchBar: View? = null
         @JvmField var switchRow: View? = null
         @JvmField var originalTitle: CharSequence? = null
@@ -408,17 +450,16 @@ object SamsungSettingsUi {
 
         fun open() {
             if (active) return
+            deferredList.cancel()
             try {
                 if (screens.isEmpty()) buildPages()
                 val activity: Activity? = host as Activity?
                 originalScreen = Reflect.callMethod(fragment, "getPreferenceScreen")
                 originalTitle = activity!!.getTitle()
-                list = Reflect.callMethod(fragment, "getListView") as View?
-                originalListState =
-                    Reflect.callMethod(
-                        Reflect.callMethod(list!!, "getLayoutManager")!!,
-                        "onSaveInstanceState",
-                    ) as Parcelable?
+                val nativeList = Reflect.callMethod(fragment, "getListView") as? View ?: return
+                val layoutManager = Reflect.callMethod(nativeList, "getLayoutManager") ?: return
+                list = nativeList
+                originalListState = Reflect.callMethod(layoutManager, "onSaveInstanceState") as Parcelable?
                 active = true
                 Reflect.setAdditionalInstanceField(activity, SamsungSettingsUi.ACTIVITY_STATE, this)
                 activity!!
@@ -490,7 +531,9 @@ object SamsungSettingsUi {
             title(strings.getText(title))
             Reflect.callMethod(fragment, "setPreferenceScreen", screens.get(name))
             // 仕切りや角丸、スクロール、ツールバー連動、読み上げには純正のリストを使う。
-            list!!.post(Runnable { Reflect.callMethod(list!!, "scrollToPosition", 0) })
+            postListAction(expectedActive = true) { current, _ ->
+                Reflect.callMethod(current, "scrollToPosition", 0)
+            }
             refresh()
         }
 
@@ -499,6 +542,7 @@ object SamsungSettingsUi {
         }
 
         fun close() {
+            deferredList.cancel()
             if (active) {
                 active = false
                 (host as Activity)
@@ -510,17 +554,11 @@ object SamsungSettingsUi {
                 (host as Activity).findViewById<View?>(resource("id", "app_bar"))?.let { appBar ->
                     Reflect.callMethod(appBar, "setExpanded", false)
                 }
-                val nativeList: View? = list
-                val savedPosition: Parcelable? = originalListState
-                nativeList!!.post(
-                    Runnable {
-                        Reflect.callMethod(
-                            Reflect.callMethod(nativeList, "getLayoutManager")!!,
-                            "onRestoreInstanceState",
-                            savedPosition,
-                        )
-                    },
-                )
+                originalListState?.let { saved ->
+                    postListAction(expectedActive = false) { _, manager ->
+                        Reflect.callMethod(manager, "onRestoreInstanceState", saved)
+                    }
+                }
             }
             switchBar = null
             switchRow = null
@@ -528,6 +566,7 @@ object SamsungSettingsUi {
         }
 
         fun destroy() {
+            deferredList.cancel()
             try {
                 if (active)
                     (host as Activity)

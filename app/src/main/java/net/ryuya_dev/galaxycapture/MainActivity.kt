@@ -35,7 +35,6 @@ import com.google.android.material.textview.MaterialTextView
 import java.util.ArrayList
 import java.util.HashMap
 import java.util.IdentityHashMap
-import java.util.UUID
 import kotlin.math.round
 
 class MainActivity : AppCompatActivity() {
@@ -142,11 +141,10 @@ class MainActivity : AppCompatActivity() {
                     .setNegativeButton(android.R.string.cancel, null)
                     .setPositiveButton(
                         android.R.string.ok,
-                        android.content.DialogInterface.OnClickListener {
-                            _: android.content.DialogInterface?,
-                            w: Int ->
+                        DialogInterface.OnClickListener resetGuard@{ _, _ ->
                             // リセットトークンはホストへ通知する前にディスクへ同期永続化する。
-                            persistResetToken()
+                            if (!persistResetToken()) return@resetGuard
+                            FrameworkServiceConnection.publishReset(this)
                             runCatching {
                                 contentResolver.call(
                                     Uri.parse("content://$packageName.dexkit/ready"),
@@ -339,6 +337,7 @@ class MainActivity : AppCompatActivity() {
         )
         toggle.setMinHeight(dp(72))
         toggle.setPadding(dp(24), dp(12), dp(24), dp(12))
+        toggle.setChecked(getSharedPreferences("config", 0).getBoolean("enabled", false))
         toggles.put("enabled", toggle)
         toggle.setOnCheckedChangeListener(
             OnCheckedChangeListener { button: CompoundButton?, on: Boolean ->
@@ -349,7 +348,6 @@ class MainActivity : AppCompatActivity() {
                 updateEnabled()
             },
         )
-        toggle.setChecked(getSharedPreferences("config", 0).getBoolean("enabled", false))
         updateMasterLabel(toggle, toggle.isChecked())
         card.addView(toggle, android.view.ViewGroup.LayoutParams(-1, -2))
         parent.addView(card)
@@ -642,10 +640,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     @SuppressLint("ApplySharedPref")
-    private fun persistResetToken() {
-        getSharedPreferences("config", 0)
-            .edit()
-            .putString("reset", UUID.randomUUID().toString())
+    private fun persistResetToken(): Boolean {
+        val prefs = getSharedPreferences("config", 0)
+        val epoch = CrashGuard.nextEpoch(prefs.getLong(CrashGuard.RESET_EPOCH, CrashGuard.INITIAL_EPOCH))
+        return prefs.edit()
+            .putLong(CrashGuard.RESET_EPOCH, epoch)
+            .putString("reset", epoch.toString())
             .commit()
     }
 

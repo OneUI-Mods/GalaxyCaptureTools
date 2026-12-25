@@ -1,6 +1,7 @@
 package net.ryuya_dev.galaxycapture.compat
 
 import net.ryuya_dev.galaxycapture.BuildConfig
+import net.ryuya_dev.galaxycapture.BackgroundExecutors
 import android.content.Context
 import android.database.ContentObserver
 import android.net.Uri
@@ -12,7 +13,7 @@ import java.lang.reflect.Member
 import java.lang.reflect.Method
 import java.util.WeakHashMap
 
-/** Reflection uses cached, APK-scoped proof. No DexKit bridge or Binder call in a hook callback. */
+/** フック内の参照解決では APK 別の検証済みキャッシュだけを使用する。 */
 object DexSymbols {
     private data class Group(
         val paths: List<String>,
@@ -52,73 +53,114 @@ object DexSymbols {
     private data class Snapshot(val epoch: Long, val groups: List<Group>)
 
     @Volatile private var snapshot = Snapshot(0, emptyList())
-    @Volatile private var configured = false
+    private val worker by lazy { BackgroundExecutors.serial("GalaxyCaptureSymbols", daemon = true) }
+    private data class Waiter(val requireProof: Boolean, val action: () -> Unit)
+    private val waiting = mutableListOf<Waiter>()
+    private var configured = false
     @Volatile private var prepared = false
-    @Volatile private var reviewedHost = false
-    private val waiting = mutableListOf<() -> Unit>()
+    private var reviewedHost = false
+    private var epoch = 0L
     private var readyObserver: Pair<Context, ContentObserver>? = null
 
     fun detachObserver() {
+        synchronized(waiting) {
+            epoch++
+            waiting.clear()
+        }
+        worker.execute { unregister() }
+    }
+
+    private fun unregister() {
         readyObserver?.let { (context, observer) ->
             runCatching { context.contentResolver.unregisterContentObserver(observer) }
         }
         readyObserver = null
-        synchronized(waiting) { waiting.clear() }
     }
 
-    /** Unknown host versions wait for proof without blocking the application's main thread. */
+    /** 既知の版はパッケージ確認後、未知の版と再接続は探索完了後にメインスレッドで開始する。 */
     fun whenPrepared(context: Context, requireProof: Boolean = false, action: () -> Unit) {
-        configure(context)
         if (context.packageName !in DexKitConfig.HOSTS) {
             action()
             return
         }
         synchronized(waiting) {
             if (!prepared && (requireProof || !reviewedHost)) {
-                waiting += action
+                waiting += Waiter(requireProof, action)
+                configure(context)
                 return
             }
         }
         action()
     }
 
-    /**
-     * Used to lift an exact application-version gate only if its complete recorded contract holds.
-     */
+    private fun publish(ticket: Long, groups: List<Group>, reviewed: Boolean, complete: Boolean) {
+        val actions = synchronized(waiting) {
+            if (ticket != epoch) return
+            snapshot = Snapshot(snapshot.epoch + 1, groups)
+            reviewedHost = reviewed
+            prepared = complete
+            waiting.filter { complete || (reviewed && !it.requireProof) }.also { waiting.removeAll(it) }
+        }
+        val main = Handler(Looper.getMainLooper())
+        for (request in actions) main.post {
+            if (synchronized(waiting) { ticket == epoch }) {
+                runCatching(request.action).onFailure { android.util.Log.e("GalaxyCapture", "Host unavailable", it) }
+            }
+        }
+    }
+
+    /** 重複アイコンの制御は任意機能なので、その契約だけが不一致でも録画機能は利用できる。 */
+    internal fun requiredBindingsProven(bindings: Map<String, String?>): Boolean {
+        var required = false
+        for ((key, value) in bindings) {
+            val owner = key.substringAfter(':').substringBefore('#').substringBefore('$')
+            if (owner == "com.android.systemui.statusbar.phone.SamsungCastIconController") continue
+            required = true
+            if (value == null) return false
+        }
+        return required
+    }
+
     fun provenTarget(loader: ClassLoader?): Boolean {
         if (!prepared) return false
         val data = group(loader)?.bindings ?: return false
-        return data.isNotEmpty() && data.values.all { it != null }
+        return requiredBindingsProven(data)
     }
 
     private val owners = WeakHashMap<ClassLoader, Pair<Long, Group?>>()
 
     fun configure(context: Context) {
-        if (
-            configured ||
-                (context.packageName != DexKitConfig.MODULE_ID &&
-                    context.packageName !in DexKitConfig.HOSTS)
-        )
-            return
-        configured = true
-        DexRuntimeCache.configure(context)
-        // Known reviewed versions can retain their original guarded startup while preparing.
-        // An unknown version is blocked until its semantic result is available.
+        if (context.packageName != DexKitConfig.MODULE_ID && context.packageName !in DexKitConfig.HOSTS) return
+        synchronized(waiting) {
+            if (configured) return
+            configured = true
+            DexRuntimeCache.configure(context)
+            val ticket = epoch
+            BackgroundExecutors.executeSafely(worker, {
+                unregister()
+                publish(ticket, emptyList(), false, true)
+            }) { prepare(context, ticket) }
+        }
+    }
+
+    private fun prepare(context: Context, ticket: Long) {
+        var reviewed = false
         val initial = mutableListOf<Group>()
         for ((pkg, versions) in DexKitConfig.KNOWN_VERSIONS) {
             try {
-                val info = context.packageManager.getApplicationInfo(pkg, 0)
-                val version = context.packageManager.getPackageInfo(pkg, 0).longVersionCode
-                if (pkg == context.packageName && version in versions) reviewedHost = true
+                val metadata = context.packageManager.getPackageInfo(pkg, 0)
+                val info = requireNotNull(metadata.applicationInfo)
+                val version = metadata.longVersionCode
+                if (pkg == context.packageName && version in versions) reviewed = true
                 val bindings =
                     if (version in versions) emptyMap()
                     else DexKitConfig.CLASSES_BY_TARGET[pkg].orEmpty().associate { "C:$it" to null }
                 initial += Group(listOf(info.sourceDir) + info.splitSourceDirs.orEmpty(), bindings)
             } catch (_: Exception) {
-                /* Optional package not installed. */
+                // 未導入のパッケージは対象外とする。
             }
         }
-        snapshot = Snapshot(snapshot.epoch + 1, initial)
+        publish(ticket, initial, reviewed, false)
         val uri = Uri.parse("content://${DexKitConfig.MODULE_ID}.dexkit/ready")
         fun read(): Boolean =
             try {
@@ -146,30 +188,24 @@ object DexSymbols {
                             },
                         )
                     }
-                    snapshot = Snapshot(snapshot.epoch + 1, groups)
-                    val actions =
-                        synchronized(waiting) {
-                            prepared = true
-                            waiting.toList().also { waiting.clear() }
-                        }
-                    val main = Handler(Looper.getMainLooper())
-                    actions.forEach { main.post(it) }
+                    publish(ticket, groups, reviewed, true)
                     true
                 }
             } catch (_: Exception) {
                 false
             }
-        if (!read()) {
-            val observer =
-                object : ContentObserver(Handler(Looper.getMainLooper())) {
-                    override fun onChange(selfChange: Boolean) {
-                        if (read()) detachObserver()
-                    }
+        if (synchronized(waiting) { ticket != epoch } || read()) return
+        val observer = object : ContentObserver(null) {
+            override fun onChange(selfChange: Boolean) {
+                worker.execute {
+                    if (readyObserver?.second === this && read()) unregister()
                 }
-            readyObserver = Pair(context, observer)
-            context.contentResolver.registerContentObserver(uri, false, observer)
-            if (read()) detachObserver()
+            }
         }
+        readyObserver = context to observer
+        context.contentResolver.registerContentObserver(uri, false, observer)
+        // 初回読み取りと監視登録の間に完了した場合を拾う。
+        if (read()) unregister()
     }
 
     private fun group(loader: ClassLoader?): Group? {
@@ -185,7 +221,7 @@ object DexSymbols {
         }
         val text = loader.toString()
         val matches = current.groups.filter { it.paths.any { path -> text.contains(path) } }
-        // Never use a similarly named class from another plugin or an ambiguous loader.
+        // 他のプラグインの同名クラスや曖昧なローダーは使わない。
         val found =
             if (matches.size > 1) Group(emptyList(), emptyMap(), true) else matches.singleOrNull()
         synchronized(owners) { owners[loader] = current.epoch to found }
@@ -222,8 +258,7 @@ object DexSymbols {
                     source.bindings[key]
                         ?: throw ClassNotFoundException("Unproven updated class: $name")
                 val resolved = Class.forName(actual, false, loader)
-                // A renamed plugin class can collide with a parent-loader class from another APK.
-                // Identity mappings retain Java's normal delegation for shared dependencies.
+                // 改名されたクラスだけ所属 APK を照合し、同名の共有依存は親への委譲を保つ。
                 if (actual != name && group(resolved.classLoader) !== source) {
                     throw ClassNotFoundException("Updated class belongs to another APK: $name")
                 }
@@ -333,7 +368,7 @@ object DexSymbols {
         return owner.getField(name)
     }
 
-    /** Retain the caller's original overload/boxing resolver after translating a proved name. */
+    /** 名前を変換した後のオーバーロード解決は呼び出し元に任せる。 */
     fun invocationName(owner: Class<*>, name: String, parameterCount: Int): String {
         var current: Class<*>? = owner
         while (current != null) {

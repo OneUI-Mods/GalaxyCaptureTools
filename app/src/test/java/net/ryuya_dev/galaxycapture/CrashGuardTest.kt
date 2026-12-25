@@ -99,4 +99,48 @@ class CrashGuardTest {
         CrashGuard.markSystemServerHealthy(1, "build", file = file)
         assertFalse(file.exists())
     }
+
+    @Test
+    fun remoteEpochClearsBlockedStartupOnceAndIsRetainedThroughHealthy() {
+        val app = temporaryFolder.newFile()
+        val system = temporaryFolder.newFile()
+        val initial = CrashGuard.startupEpoch { CrashGuard.INITIAL_EPOCH }
+        val reset = CrashGuard.nextEpoch(initial, now = 0L)
+        assertTrue(reset > initial && initial > 0L)
+        assertTrue(CrashGuard.nextEpoch(reset, now = reset) > reset)
+        assertEquals(0L, CrashGuard.startupEpoch { error("接続不能") })
+        fun appStart(epoch: Long, now: Long) = CrashGuard.beginAppAttempt(app, 1, "host", epoch, now)
+        fun serverStart(epoch: Long, now: Long) = CrashGuard.beginSystemServerAttempt(1, "build", epoch, now, system)
+        repeat(3) {
+            assertTrue(appStart(initial, 1000L + it))
+            assertTrue(serverStart(initial, 1000L + it))
+        }
+        assertFalse(appStart(initial, 1003))
+        assertFalse(serverStart(initial, 1003))
+        assertTrue(appStart(reset, 1004))
+        assertTrue(serverStart(reset, 1004))
+        CrashGuard.markAppHealthy(app, 1, "host", reset)
+        CrashGuard.markSystemServerHealthy(1, "build", reset, system)
+        repeat(3) {
+            assertTrue(appStart(reset, 1010L + it))
+            assertTrue(serverStart(reset, 1010L + it))
+        }
+        assertFalse(appStart(reset, 1013))
+        assertFalse(serverStart(reset, 1013))
+    }
+
+    @Test
+    fun synchronizingEpochDuringAnAttemptDoesNotLetOldHealthyRevertTheReset() {
+        val file = temporaryFolder.newFile()
+        val guard = dev.ryuya.xposedkit.AppCrashGuard(file.name, "test")
+        assertTrue(guard.beginAttempt(file, 81, "host", 1L, 1000L))
+        guard.syncResetEpoch(file, 81, "host", 2L)
+        guard.markHealthy(file, 81, "host", 1L)
+        repeat(3) { assertTrue(guard.beginAttempt(file, 81, "host", 2L, 2000L + it)) }
+        assertFalse(guard.beginAttempt(file, 81, "host", 2L, 2003L))
+        guard.syncResetEpoch(file, 81, "host", 2L)
+        assertFalse(guard.beginAttempt(file, 81, "host", 2L, 2004L))
+        guard.syncResetEpoch(file, 81, "host", 3L)
+        assertTrue(guard.beginAttempt(file, 81, "host", 3L, 2005L))
+    }
 }

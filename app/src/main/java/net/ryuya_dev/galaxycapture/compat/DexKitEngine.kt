@@ -9,7 +9,7 @@ import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.result.ClassData
 import org.luckypray.dexkit.result.MethodData
 
-/** Semantic anchors plus shape and uniqueness; never select the first ambiguous result. */
+/** 文字列と型の構造を照合し、候補が一意に決まる場合のみ採用する。 */
 object DexKitEngine {
     fun explore(apk: File, profile: JSONObject): Map<String, String?> {
         DexKitNative.load()
@@ -53,9 +53,7 @@ object DexKitEngine {
                 output["C:$original"] = found?.name
             }
             if (!exact) {
-                // Descriptive, non-obfuscated classes can lack strings (especially interfaces).
-                // Retain their exact name only with at least two independently matching named
-                // method contracts. A name alone, or an obfuscated one, is never evidence.
+                // 文字列のないクラスは、安定した名前と独立した二つ以上のメソッド契約を確認する。
                 repeat(3) {
                     fun mappedType(type: String): String =
                         if (type.endsWith("[]")) mappedType(type.removeSuffix("[]")) + "[]"
@@ -92,8 +90,7 @@ object DexKitEngine {
                         }
                     }
                 }
-                // Inner state classes often have no strings. Resolve them only through an
-                // already proven owner and an independently stable superclass relationship.
+                // 文字列のない内部クラスは、解決済みの所有者と継承関係から特定する。
                 repeat(3) {
                     for (i in 0 until seeds.length()) {
                         val seed = seeds.getJSONObject(i)
@@ -244,8 +241,7 @@ object DexKitEngine {
     }
 
     private fun recoverPickerBindings(bridge: DexKitBridge, output: MutableMap<String, String?>) {
-        // The host's own popup constructs this builder and calls its factory. Other methods
-        // on the obfuscated builder may belong to entirely unrelated AndroidX components.
+        // 無関係なメソッドを避け、純正ダイアログが生成して呼び出すビルダーに限定する。
         val controller = bridge.getClassData(
             "com.samsung.android.app.smartcapture.screenrecorder.ScreenRecorderController"
         ) ?: return
@@ -315,8 +311,10 @@ object DexKitEngine {
         }
     }
 
+    private val numberedName = Regex("[a-zA-Z]\\d+")
+
     private fun stableName(name: String): Boolean =
-        name.length >= 4 && name.any { it.isLowerCase() } && !name.matches(Regex("[a-zA-Z]\\d+"))
+        name.length >= 4 && name.any { it.isLowerCase() } && !numberedName.matches(name)
 
     fun opcodeHash(method: MethodData): String =
         if (method.opCodes.size < 8) ""

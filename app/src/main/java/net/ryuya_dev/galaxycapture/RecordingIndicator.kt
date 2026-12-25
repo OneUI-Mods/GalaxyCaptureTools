@@ -8,9 +8,16 @@ import net.ryuya_dev.galaxycapture.hook.Hooks
 import net.ryuya_dev.galaxycapture.hook.Reflect
 import kotlin.jvm.JvmStatic
 
-/* Removes only the cast icon duplicated by known local recorders; recording UI is untouched. */
+/** 既知のローカル録画と重複するキャストアイコンだけを非表示にする。 */
 object RecordingIndicator {
     internal fun install(rt: HookRuntime, loader: ClassLoader?, previous: Any?): RightRecordingIndicator {
+        runCatching { installCastIcon(rt, loader) }.onFailure {
+            Hooks.log("GalaxyCapture cast icon unavailable: " + it.javaClass.simpleName)
+        }
+        return RightRecordingIndicator.install(rt, loader, previous)
+    }
+
+    private fun installCastIcon(rt: HookRuntime, loader: ClassLoader?) {
         val controller =
             Reflect.findClass(
                 "com.android.systemui.statusbar.phone.SamsungCastIconController",
@@ -21,7 +28,10 @@ object RecordingIndicator {
                 controller,
                 "access\$updateIconVisibility",
                 object : HookCallback() {
+                    @Volatile private var unavailable = false
+
                     override fun beforeHookedMethod(p: MethodHookParam) {
+                        if (unavailable) return
                         if (
                             !rt.options!!.enabled ||
                                 (!rt.options!!.hideDuplicateIndicator &&
@@ -69,14 +79,13 @@ object RecordingIndicator {
                             Reflect.callMethod(icons!!, "setIconVisibility", slot, false)
                             p.setResult(null)
                         } catch (error: Throwable) {
-                            // Keep the native indicator on any failure; never alter projection or
-                            // notifications.
-                            rt.fail(error)
+                            // この機能だけ停止し、以降は純正表示に任せる。
+                            unavailable = true
+                            Hooks.log("GalaxyCapture cast icon disabled: " + error.javaClass.simpleName)
                         }
                     }
                 },
             )
-        check(!hooks.isEmpty()) { "Cast indicator callback unavailable" }
-        return RightRecordingIndicator.install(rt, loader, previous)
+        check(hooks.isNotEmpty()) { "Cast indicator callback unavailable" }
     }
 }
