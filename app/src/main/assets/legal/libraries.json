@@ -465,10 +465,10 @@
   {
     "id": "org.jetbrains.kotlin:kotlin-stdlib",
     "title": "Kotlin · kotlin-stdlib",
-    "version": "2.4.21",
+    "version": "2.5.0",
     "license": "Apache 2.0 · BSD 3-Clause · Boost 1.0",
-    "asset": "legal/KOTLIN-2.4.21.txt",
-    "notice": "Kotlin standard library 2.4.21 — JetBrains and respective contributors. Derived-code attribution and license terms follow."
+    "asset": "legal/KOTLIN-2.5.0.txt",
+    "notice": "Kotlin standard library 2.5.0 — JetBrains and respective contributors. Derived-code attribution and license terms follow."
   },
   {
     "id": "org.jetbrains.kotlinx:kotlinx-coroutines-android",
@@ -504,10 +504,10 @@
   },
   {
     "id": "org.luckypray:dexkit",
-    "version": "2.3.0",
+    "version": "2.3.1",
     "title": "DexKit",
     "license": "LGPL-3.0-or-later AND Apache-2.0",
-    "asset": "legal/DEXKIT-2.3.0.txt",
-    "notice": "https://github.com/LuckyPray/DexKit/tree/2.3.0\nCopyright belongs to the respective authors and contributors."
+    "asset": "legal/DEXKIT-2.3.1.txt",
+    "notice": "https://github.com/LuckyPray/DexKit/tree/2.3.1\nCopyright belongs to the respective authors and contributors."
   }
 ]
