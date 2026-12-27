@@ -4,7 +4,11 @@ operation=$1
 expected_uid=$2
 enabled_flag=$3
 stable_interval=${4:-0.5}
-case "$stable_interval" in 0.5|1) ;; *) exit 2 ;; esac
+case "$stable_interval" in
+    0.5) relaxed_interval=1 ;;
+    1) relaxed_interval=2 ;;
+    *) exit 2 ;;
+esac
 target=com.samsung.android.app.smartcapture:ondemandscreenshotworker
 cpu_mount=/dev/cpuctl
 period=20000
@@ -18,12 +22,14 @@ case "$expected_uid" in
 esac
 [ "$expected_uid" -ge 10000 ] || exit 2
 
-process_start() {
+read_process_start() {
+    process_start_value=
     IFS= read -r stat_line < "/proc/$1/stat" || return 1
-    set -- ${stat_line##*) }
+    # プロセス名には空白や括弧が入るため、最後の閉じ括弧の後から数える。
+    set -- ${stat_line##*\) }
     [ "$#" -ge 20 ] || return 1
     shift 19
-    printf '%s\n' "$1"
+    process_start_value="$1"
 }
 
 legacy_shell_matches() {
@@ -44,13 +50,15 @@ recover_legacy_readers() {
     # 終了時の処理で純正の CPU グループに戻す。
     ps -A -o PID,PPID,UID,NAME | while read -r reader parent uid name; do
         [ "$uid" = 0 ] && [ "$name" = tr ] || continue
-        reader_start="$(process_start "$reader" 2>/dev/null)" || continue
+        read_process_start "$reader" 2>/dev/null || continue
+        reader_start="$process_start_value"
         input="$(readlink "/proc/$reader/fd/0" 2>/dev/null)" || continue
         [ "$(readlink "/proc/$parent/exe" 2>/dev/null)" = /system/bin/sh ] || continue
         legacy_shell_matches 2>/dev/null < "/proc/$parent/cmdline" || continue
         case "$worker_pid" in ''|*[!0-9]*) continue ;; esac
         [ "$input" = "/proc/$worker_pid/cmdline" ] || continue
-        [ "$(process_start "$reader" 2>/dev/null)" = "$reader_start" ] || continue
+        read_process_start "$reader" 2>/dev/null || continue
+        [ "$process_start_value" = "$reader_start" ] || continue
         if kill -TERM "$reader" 2>/dev/null; then printf '%s\n' "$reader"; fi
     done
 }
@@ -67,26 +75,36 @@ esac
 [ "$pid" -gt 1 ] || exit 2
 [ -f "$enabled_flag" ] && [ -f "$cpu_mount/cpu.cfs_quota_us" ] || exit 2
 
-cpu_group() {
+read_cpu_group() {
+    cpu_group_value=
     while IFS=: read -r _ controllers path; do
         if [ "$controllers" = cpu ]; then
-            printf '%s\n' "$path"
+            cpu_group_value="$path"
             return 0
         fi
     done < "/proc/$pid/cgroup"
     return 1
 }
 
+worker_start_matches() {
+    read_process_start "$pid" && [ "$process_start_value" = "$start" ]
+}
+
+read_worker_group() {
+    worker_start_matches && read_cpu_group
+}
+
 worker_matches() {
-    [ "$(process_start "$pid" 2>/dev/null)" = "$start" ] &&
+    worker_start_matches 2>/dev/null &&
         [ "$(awk '/^Uid:/{print $2; exit}' "/proc/$pid/status" 2>/dev/null)" = "$expected_uid" ] &&
         timeout -s KILL 0.2 sh -c '
             IFS= read -r -d "" name < "/proc/$1/cmdline" && [ "$name" = "$2" ]
         ' sh "$pid" "$target" &&
-        [ "$(process_start "$pid" 2>/dev/null)" = "$start" ]
+        worker_start_matches 2>/dev/null
 }
 
-start="$(process_start "$pid")" || exit 2
+read_process_start "$pid" || exit 2
+start="$process_start_value"
 case "$start" in ''|*[!0-9]*) exit 2 ;; esac
 worker_matches || exit 2
 group_name="gct-screenshot-analysis-${pid}-${start}"
@@ -96,15 +114,14 @@ quota=$((period * cores / 10))
 
 cleanup() {
     if [ -n "$pending_group" ]; then
-        if [ "$(process_start "$pid" 2>/dev/null)" = "$start" ] &&
-            [ "$(cpu_group 2>/dev/null)" = "${pending_group#"$cpu_mount"}" ]; then
+        if read_worker_group 2>/dev/null &&
+            [ "$cpu_group_value" = "${pending_group#"$cpu_mount"}" ]; then
             printf '%s\n' "$pid" > "$parent/cgroup.procs"
         fi
         rmdir "$pending_group" 2>/dev/null || :
     fi
     if [ -n "$current_group" ]; then
-        if [ "$(process_start "$pid" 2>/dev/null)" = "$start" ] &&
-            [ "$(cpu_group 2>/dev/null)" = "$current_path" ]; then
+        if read_worker_group 2>/dev/null && [ "$cpu_group_value" = "$current_path" ]; then
             printf '%s\n' "$pid" > "$stock_group/cgroup.procs"
         fi
         rmdir "$current_group" 2>/dev/null || :
@@ -131,22 +148,28 @@ attach() {
     if [ -n "$previous_group" ]; then rmdir "$previous_group" 2>/dev/null || :; fi
 }
 
-attach "$(cpu_group)" || exit 2
+read_cpu_group || exit 2
+attach "$cpu_group_value" || exit 2
 printf 'READY %s/%s\n' "$quota" "$period"
 exec >/dev/null 2>&1
 # Android が処理中に CPU プロファイルを切り替えたら、
 # 同じワーカーが動作中で設定も有効な間だけ新しいグループに付け直す。
 fast_checks=10
-while [ -f "$enabled_flag" ] && [ "$(process_start "$pid" 2>/dev/null)" = "$start" ]; do
-    group="$(cpu_group 2>/dev/null)" || break
-    if [ "$group" != "$current_path" ]; then
-        attach "$group" || break
+stable_checks=0
+while [ -f "$enabled_flag" ] && read_worker_group; do
+    if [ "$cpu_group_value" != "$current_path" ]; then
+        attach "$cpu_group_value" || break
         fast_checks=10
+        stable_checks=0
     fi
+    # 高速監視後、通常の間隔でさらに 10 回変化がなければ待機時間を倍にする。
     if [ "$fast_checks" -gt 0 ]; then
         fast_checks=$((fast_checks - 1))
         sleep 0.1
-    else
+    elif [ "$stable_checks" -lt 10 ]; then
+        stable_checks=$((stable_checks + 1))
         sleep "$stable_interval"
+    else
+        sleep "$relaxed_interval"
     fi
 done

@@ -22,7 +22,7 @@ internal object ScreenshotAnalysisQuota {
     const val REQUEST = "apply_screenshot_analysis_quota"
     private const val FLAG_NAME = "screenshot-analysis-quota-enabled"
     private const val RECOVERY_MARKER = "screenshot-analysis-quota-recovery-v1"
-    // 起動やグループ変更の直後だけ短く監視し、安定後は毎秒 2 回に抑える。
+    // 起動やグループ変更直後の高速監視を終えるとこの間隔に移り、安定が続けば倍にする。
     private const val STABLE_POLL_SECONDS = "0.5"
     private const val SCRIPT = "screenshot-analysis-quota.sh"
     private val workers = mutableMapOf<Int, java.lang.Process>()
