@@ -1,10 +1,10 @@
 # Galaxy Capture Tools
 
-[日本語](README.md) · [English](README.en.md)
+[日本語](README.md) · [English](README.en.md) · [한국어](docs/README.ko.md) · [简体中文](docs/README.zh-CN.md) · [繁體中文](docs/README.zh-TW.md) · [Русский](docs/README.ru.md) · [Português (Brasil)](docs/README.pt-BR.md) · [Bahasa Indonesia](docs/README.id.md) · [Türkçe](docs/README.tr.md) · [Español](docs/README.es.md)
 
 Galaxy Capture Tools is an experimental Vector module that extends screen recording and screenshots on stock Android and Samsung devices.
 
-**v0.4.55** (versionCode 79) · Android 15 (API 35) or later · 64-bit ARM (`arm64-v8a`) only
+Android 15 (API 35) or later · 64-bit ARM (`arm64-v8a`) only · Latest signed release APKs are available from [OneUI Mods Manager](https://github.com/OneUI-Mods/OneUIModsManager) or [GitHub Releases](https://github.com/OneUI-Mods/GalaxyCaptureTools/releases).
 
 ## Features
 
@@ -28,6 +28,7 @@ Galaxy Capture Tools is an experimental Vector module that extends screen record
 - Reduce the appearance of capture controls in recordings during rotation and in consecutive screenshots.
 - Configure screenshot and screen recording restriction overrides separately. Both are off by default.
 - Hide the screenshot toolbar in games or skip automatic analysis immediately after taking a screenshot.
+- **Limit post-save screenshot analysis to 10% CPU** (requires root). Caps Samsung’s post-save analysis process to 10% of total CPU time across all cores using a power-efficient backoff monitor without steady-state subshell forks.
 - Keep Samsung Capture or SystemUI’s screenshot process ready in memory to reduce startup work when taking a screenshot. Standby uses additional RAM.
 - Automatically release unused GPU and graphics caches while keeping Samsung Capture in standby. When enabled, the cleanup routine identified by DexKit runs shortly after the toolbar closes.
 - Changes sync between the app and Samsung Capture’s **Custom settings**.
@@ -36,7 +37,7 @@ Since v0.4.15, [Galaxy Glass Tools](https://github.com/OneUI-Mods/GalaxyGlassToo
 
 ## Requirements
 
-Installation requires a 64-bit ARM device running Android 15 (minSdk 35) or later. The app targets Android 17 (targetSdk 37). The module requires a supported root environment and Vector with libxposed API 102 support.
+Installation requires a 64-bit ARM (`arm64-v8a`) device running Android 15 (minSdk 35) or later. The app targets Android 17 (targetSdk 37). The module requires a supported root environment and Vector with libxposed API 102 support.
 
 - **Galaxy devices on Android 15 and 16** can hide the screenshot toolbar in games and skip automatic analysis on compatible Samsung Capture versions. Android 16 also supports screen recording features where the required internal structure matches.
 - On **Galaxy devices running Android 17 / One UI 9 or later**, the module applies each feature when the relevant structures in SystemUI, Samsung Capture, and the system framework match. There is no fixed list of models or build numbers. See the [Android 17 compatibility notes (Japanese)](docs/compatibility/android17.md) for verification details.
@@ -63,7 +64,20 @@ The app uses Material 3 colors throughout in light and dark modes. On supported 
 
 Open **About → Open-source licenses** to view licenses in full screen. **This app** shows the app’s MIT license, and **Open-source libraries** lists licenses for its dependencies. You can search the list and copy license text.
 
-The five supported interface languages are English (`en`), Japanese (`ja`), Korean (`ko`), Simplified Chinese (`zh-rCN`), and Traditional Chinese (`zh-rTW`).
+## Supported languages
+
+The app supports all 10 languages below. On Android 13 and later, you can also set the app language independently of the system language via Android’s per-app language settings (**Settings → Apps → Galaxy Capture Tools → Language**).
+
+- English (`en`)
+- Japanese (`ja`)
+- Korean (`ko`)
+- Simplified Chinese (`zh-CN`)
+- Traditional Chinese (`zh-TW`)
+- Russian (`ru`)
+- Portuguese (Brazil) (`pt-BR`)
+- Indonesian (`id`)
+- Turkish (`tr`)
+- Spanish (`es`)
 
 ## Automatic startup after boot
 
@@ -77,13 +91,13 @@ Settings preparation and initialization of hooks that use settings or saved disc
 
 After updating a target app, open Galaxy Capture Tools once, let preparation finish, then reopen the target app. No other OneUI Mods app is required.
 
-DexKit 2.3.0 dynamically identifies where to apply each feature. Galaxy Capture Tools stores discovery results separately for each target app and reuses them while the target remains unchanged. A feature is skipped if its target cannot be identified uniquely. Compatibility with every OS or app update is not guaranteed.
+DexKit 2.3.1 dynamically identifies where to apply each feature. Galaxy Capture Tools stores discovery results separately for each target app and reuses them while the target remains unchanged. A feature is skipped if its target cannot be identified uniquely. Compatibility with every OS or app update is not guaranteed.
 
 ## Stability and performance
 
-- A review of DexKit discovery and crash protection (HostGuard) improved error handling across discovery cache generations, runtime caches, native library loading, and the settings provider.
-- Optimizations to frequently executed code on SystemUI’s main thread reduce unnecessary resource lookups during recording.
-- The release APK includes only `arm64-v8a` native libraries. The build uses R8 to shrink code and resources (`minifyEnabled` and `shrinkResources`), limits translations to the five supported locales with `localeFilters`, and excludes unnecessary metadata. Together these changes reduce APK size and DEX memory use in target processes.
+- Cross-cutting improvements to DexKit discovery and crash protection (HostGuard / CrashGuard) harden discovery cache generations, runtime caches, native library loading, and settings provider fault handling.
+- Optimizations to frequently executed paths on SystemUI’s main thread, audio and capture fallbacks, and the post-save screenshot CPU-limit monitor reduce unnecessary lookups and steady-state overhead.
+- The release APK includes only `arm64-v8a` native libraries, uses R8 to shrink code and resources (`minifyEnabled` and `shrinkResources`), limits translations to the 10 supported locales with `localeFilters`, excludes unnecessary metadata, and uses V2/V3 signing. Together these reduce APK size and DEX memory use in target processes.
 
 ## Limitations
 
