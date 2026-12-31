@@ -94,3 +94,9 @@ Derleme, mimari ve doğrulama için [geliştirici kılavuzuna (Japonca)](develop
 Uygulama [MIT License](../LICENSE) altında sunulur. Resmî bir Samsung uygulaması değildir.
 
 [OneUI Mods uygulama kataloğu](https://github.com/OneUI-Mods)
+
+## Geliştirmeye destek olun
+
+Bu projeyi yararlı bulduysanız çalışmalarıma [GitHub Sponsors](https://github.com/sponsors/ryuya0124) üzerinden destek olabilirsiniz.
+
+[![Geliştirmeye destek olun](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)

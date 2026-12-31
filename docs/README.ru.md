@@ -94,3 +94,9 @@ Android 15 (API 35) и выше · Только 64-битная ARM (`arm64-v8a`
 Приложение распространяется под [MIT License](../LICENSE). Это не официальное приложение Samsung.
 
 [Каталог приложений OneUI Mods](https://github.com/OneUI-Mods)
+
+## Поддержать разработку
+
+Если этот проект вам полезен, вы можете поддержать мою работу через [GitHub Sponsors](https://github.com/sponsors/ryuya0124).
+
+[![Поддержать разработку](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)

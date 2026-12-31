@@ -94,3 +94,9 @@ Consulta la [guía de desarrollo (japonés)](development.md) y el [entorno de co
 Publicado bajo [MIT License](../LICENSE). No es una aplicación oficial de Samsung.
 
 [Catálogo de aplicaciones OneUI Mods](https://github.com/OneUI-Mods)
+
+## Apoya el desarrollo
+
+Si este proyecto te resulta útil, puedes apoyar mi trabajo a través de [GitHub Sponsors](https://github.com/sponsors/ryuya0124).
+
+[![Apoya el desarrollo](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)
