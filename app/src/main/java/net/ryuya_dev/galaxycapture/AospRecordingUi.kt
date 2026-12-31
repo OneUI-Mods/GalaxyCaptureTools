@@ -17,6 +17,7 @@ import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
 import dev.ryuya.xposedkit.snapshotValues
+import net.ryuya_dev.galaxycapture.compat.DexSymbols
 import net.ryuya_dev.galaxycapture.hook.HookCallback
 import net.ryuya_dev.galaxycapture.hook.HookCallback.MethodHookParam
 import net.ryuya_dev.galaxycapture.hook.Hooks
@@ -29,7 +30,7 @@ import kotlin.jvm.JvmStatic
 import kotlin.math.max
 import kotlin.math.round
 
-/* Adds a per-recording playback scope to the native Android recording permission dialog. */
+/** 標準の録画許可ダイアログに録画ごとの再生音の範囲を追加する。 */
 object AospRecordingUi {
     private val states: MutableMap<Any?, WeakReference<AospRecordingUi.State?>?> =
         WeakHashMap<Any?, WeakReference<AospRecordingUi.State?>?>()
@@ -42,14 +43,18 @@ object AospRecordingUi {
             choices.values.none { it != null && it.expires > now }
     }
 
+    /** One UI 8.0 では同じダイアログの処理を ViewBinder が担当する。 */
+    internal fun permissionClass(find: (String) -> Class<*>): Class<*> =
+        try {
+            find("com.android.systemui.screenrecord.ScreenRecordPermissionContentManager")
+        } catch (_: ClassNotFoundException) {
+            find("com.android.systemui.screenrecord.ScreenRecordPermissionViewBinder")
+        }
+
     @JvmStatic
-    fun install(rt: HookRuntime, loader: ClassLoader?) {
-        val manager =
-            Reflect.findClass(
-                "com.android.systemui.screenrecord.ScreenRecordPermissionContentManager",
-                loader,
-            )
-        Hooks.hookAllMethods(
+    fun install(rt: HookRuntime, loader: ClassLoader?) = Hooks.registerGroup {
+        val manager = permissionClass { DexSymbols.findClass(it, false, loader) }
+        methods(
             manager,
             "bind",
             object : HookCallback() {
@@ -63,7 +68,7 @@ object AospRecordingUi {
                 }
             },
         )
-        Hooks.hookAllMethods(
+        methods(
             manager,
             "onItemSelected",
             object : HookCallback() {
@@ -82,7 +87,7 @@ object AospRecordingUi {
                 }
             },
         )
-        Hooks.hookAllMethods(
+        methods(
             manager,
             "requestScreenCapture",
             object : HookCallback() {
@@ -195,8 +200,7 @@ object AospRecordingUi {
         parent.addView(row, parent.indexOfChild(audioRow) + 1, position)
         val state = AospRecordingUi.State(row, scope)
         AospRecordingUi.states.put(manager, WeakReference<AospRecordingUi.State?>(state))
-        // The manager owns its container; these listeners retain the view state only while it is
-        // alive.
+        // ビューの状態はダイアログが保持するリスナーの生存期間だけ保持する。
         val previous: OnCheckedChangeListener? =
             Reflect.getObjectField(audio, "mOnCheckedChangeListener") as OnCheckedChangeListener?
         audio!!.setOnCheckedChangeListener(

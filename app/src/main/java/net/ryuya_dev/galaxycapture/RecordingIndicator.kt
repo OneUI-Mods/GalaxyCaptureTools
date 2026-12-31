@@ -10,11 +10,24 @@ import kotlin.jvm.JvmStatic
 
 /** 既知のローカル録画と重複するキャストアイコンだけを非表示にする。 */
 object RecordingIndicator {
-    internal fun install(rt: HookRuntime, loader: ClassLoader?, previous: Any?): RightRecordingIndicator {
-        runCatching { installCastIcon(rt, loader) }.onFailure {
-            Hooks.log("GalaxyCapture cast icon unavailable: " + it.javaClass.simpleName)
-        }
-        return RightRecordingIndicator.install(rt, loader, previous)
+    internal fun install(
+        rt: HookRuntime,
+        loader: ClassLoader?,
+        previous: Any?,
+        registration: SystemUiRegistration,
+    ): RightRecordingIndicator? = install(
+        registration,
+        castIcon = { installCastIcon(rt, loader) },
+        recordingChip = { RightRecordingIndicator.install(rt, loader, previous) },
+    )
+
+    internal fun <T : Any> install(
+        registration: SystemUiRegistration,
+        castIcon: () -> Unit,
+        recordingChip: () -> T?,
+    ): T? {
+        registration.install("cast icon", castIcon)
+        return registration.install("recording chip", recordingChip)
     }
 
     private fun installCastIcon(rt: HookRuntime, loader: ClassLoader?) {

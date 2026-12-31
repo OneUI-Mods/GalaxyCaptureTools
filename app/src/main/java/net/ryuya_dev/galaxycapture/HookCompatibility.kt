@@ -74,6 +74,10 @@ object HookCompatibility {
 
     @JvmRecord
     data class SamsungDialog(val builderClass: String, val createMethod: String) {
+        internal val classKey get() = "C:$builderClass"
+        internal val factoryKey get() = "M:$builderClass#$createMethod()"
+        internal val storageKey get() = "F:$builderClass#b"
+
         override fun toString(): String =
             "SamsungDialog[builderClass=$builderClass, createMethod=$createMethod]"
     }

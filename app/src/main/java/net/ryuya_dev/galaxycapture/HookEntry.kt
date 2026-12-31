@@ -378,19 +378,32 @@ class HookEntry : XposedModule() {
         }
     }
 
-    private fun installSystemUi(context: Context, loader: ClassLoader, previous: Any?) {
-        if (!beginAppHooks(context, loader)) return
-        Hooks.trackForHotReload()
-        workerState = arrayOf(context, loader, previous)
+    private fun installSystemUi(context: Context, loader: ClassLoader?, previous: Any?) {
+        if (!beginAppHooks(context, loader ?: context.classLoader)) return
+        val process = Application.getProcessName()
+        val updatable = loader != null && context.packageName == SYSTEM_UI && isProcessOf(process, SYSTEM_UI)
+        if (updatable) {
+            Hooks.trackForHotReload()
+            workerState = arrayOf(context, loader, previous)
+        }
         val chips = earlyChips?.take() ?: previous
         earlyChips = null
         installRuntime(context, "systemui") { runtime ->
-            SamsungCaptureStandby.install(runtime)
-            SystemScreenshotStandby.install(runtime)
-            recordingIndicator = SamsungSelection.installSystemUi(runtime, loader, chips)
-            systemUiRuntime = runtime
-            workerState = arrayOf(context, loader)
-            finishAppHooks(context)
+            val registration = SystemUiRegistration()
+            // 待機処理が登録されない子プロセスでは、実際の録画フックだけで判定する。
+            if (updatable && process == SYSTEM_UI) {
+                registration.install("Samsung screenshot standby") { SamsungCaptureStandby.install(runtime) }
+                registration.install("SystemUI screenshot standby") { SystemScreenshotStandby.install(runtime) }
+            }
+            val indicator = SamsungSelection.installSystemUi(runtime, loader, chips, registration)
+            if (!registration.installed) {
+                runtime.abortInitialization()
+            } else if (updatable) {
+                recordingIndicator = indicator
+                systemUiRuntime = runtime
+                workerState = arrayOf(context, loader)
+            }
+            finishAppHooks(context, installed = registration.installed)
         }
     }
 
@@ -570,19 +583,11 @@ class HookEntry : XposedModule() {
                 installSamsungHost(hostContext, classLoader, canUpdateRecorder)
                 return@whenPrepared
             }
-            if (system && hostContext.packageName == SYSTEM_UI && isProcessOf(process, SYSTEM_UI) && classLoader != null) {
+            if (system) {
                 runCatching { installSystemUi(hostContext, classLoader, null) }
                     .onFailure { Hooks.log("GalaxyCapture SystemUI install failed: $it") }
-                return@whenPrepared
-            }
-            if (!system) {
+            } else {
                 installSamsungHost(hostContext, classLoader, process == SamsungRecorderOwners.PROCESS, updatable = false)
-            } else if (beginAppHooks(hostContext, classLoader ?: hostContext.classLoader)) {
-                installRuntime(hostContext, "systemui") { runtime ->
-                    SamsungSelection.installSystemUi(runtime, classLoader, earlyChips?.take())
-                    earlyChips = null
-                    finishAppHooks(hostContext)
-                }
             }
         }
     }

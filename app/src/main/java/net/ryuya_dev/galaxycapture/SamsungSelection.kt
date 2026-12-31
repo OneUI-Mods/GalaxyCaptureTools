@@ -46,10 +46,24 @@ object SamsungSelection {
         return SamsungSelection.target
     }
 
-    internal fun installSystemUi(rt: HookRuntime, loader: ClassLoader?, previous: Any? = null): RightRecordingIndicator {
+    internal fun installSystemUi(
+        rt: HookRuntime,
+        loader: ClassLoader?,
+        previous: Any?,
+        registration: SystemUiRegistration,
+    ): RightRecordingIndicator? {
+        registration.install("screen recorder") { installScreenRecorder(rt, loader) }
+        registration.install("recording permission UI") { AospRecordingUi.install(rt, loader) }
+        registration.install("recording audio scope") { AudioScope.installAosp(rt, loader) }
+        return registration.install("recording indicators") {
+            RecordingIndicator.install(rt, loader, previous, registration)
+        }
+    }
+
+    private fun installScreenRecorder(rt: HookRuntime, loader: ClassLoader?) = Hooks.registerGroup {
         val recorder =
             Reflect.findClass("com.android.systemui.screenrecord.ScreenMediaRecorder", loader)
-        Hooks.hookAllMethods(
+        methods(
             recorder,
             "start",
             object : HookCallback() {
@@ -63,9 +77,6 @@ object SamsungSelection {
                 }
             },
         )
-        AospRecordingUi.install(rt, loader)
-        AudioScope.installAosp(rt, loader)
-        return RecordingIndicator.install(rt, loader, previous)
     }
 
     @JvmStatic

@@ -127,6 +127,9 @@ object DexSymbols {
         return requiredBindingsProven(data)
     }
 
+    internal fun hasBinding(loader: ClassLoader, key: String): Boolean =
+        group(loader)?.bindings?.get(key) != null
+
     private val owners = WeakHashMap<ClassLoader, Pair<Long, Group?>>()
 
     fun configure(context: Context) {

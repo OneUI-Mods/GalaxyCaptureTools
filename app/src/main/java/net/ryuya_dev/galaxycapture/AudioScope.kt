@@ -179,8 +179,8 @@ object AudioScope {
     }
 
     @JvmStatic
-    fun installAosp(rt: HookRuntime, loader: ClassLoader?) {
-        Hooks.hookAllMethods(
+    fun installAosp(rt: HookRuntime, loader: ClassLoader?) = Hooks.registerGroup {
+        methods(
             Reflect.findClass("com.android.systemui.screenrecord.ScreenMediaRecorder", loader),
             "start",
             object : HookCallback() {
@@ -206,7 +206,7 @@ object AudioScope {
                 "com.android.systemui.screenrecord.ScreenInternalAudioRecorder",
                 loader,
             )
-        Hooks.hookAllConstructors(
+        constructors(
             recorder,
             object : HookCallback() {
                 override fun beforeHookedMethod(p: MethodHookParam) {
@@ -237,7 +237,7 @@ object AudioScope {
                 }
             },
         )
-        Hooks.hookAllMethods(
+        methods(
             android.media.AudioPlaybackCaptureConfiguration.Builder::class.java,
             "build",
             object : HookCallback() {

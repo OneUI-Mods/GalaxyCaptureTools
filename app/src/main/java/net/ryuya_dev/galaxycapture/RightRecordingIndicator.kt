@@ -104,7 +104,7 @@ class RightRecordingIndicator private constructor(runtime: HookRuntime) {
 
     /* Android 16 ではフラグメントの生存期間に合わせて管理する。 */
     @Throws(Exception::class)
-    private fun installAndroid16(loader: ClassLoader?) {
+    private fun installAndroid16(loader: ClassLoader?) = Hooks.registerGroup {
         val fragment =
             Reflect.findClass(
                 "com.android.systemui.statusbar.phone.fragment.CollapsedStatusBarFragment",
@@ -133,7 +133,7 @@ class RightRecordingIndicator private constructor(runtime: HookRuntime) {
         fragment!!.compatibleDeclaredMethod("onDestroyView")
         controller!!.compatibleDeclaredMethod("updateAll", String::class.java)
         android16Controller = controller
-        Hooks.hookAllMethods(
+        methods(
             fragment,
             "onViewCreated",
             object : HookCallback() {
@@ -143,7 +143,7 @@ class RightRecordingIndicator private constructor(runtime: HookRuntime) {
                 }
             },
         )
-        Hooks.hookAllMethods(
+        methods(
             fragment,
             "onDestroyView",
             object : HookCallback() {
@@ -153,7 +153,7 @@ class RightRecordingIndicator private constructor(runtime: HookRuntime) {
                 }
             },
         )
-        Hooks.hookAllMethods(
+        methods(
             controller,
             "updateAll",
             object : HookCallback() {
@@ -227,7 +227,7 @@ class RightRecordingIndicator private constructor(runtime: HookRuntime) {
 
     /* Android 17 ではコントローラーから純正のチップを取得する。 */
     @Throws(Exception::class)
-    private fun installAndroid17(loader: ClassLoader?) {
+    private fun installAndroid17(loader: ClassLoader?) = Hooks.registerGroup {
         val controller =
             Reflect.findClass(
                 "com.android.systemui.statusbar.phone.ongoingcast.SamsungOngoingCastController",
@@ -249,7 +249,7 @@ class RightRecordingIndicator private constructor(runtime: HookRuntime) {
         ) {
             "Android 17 native interactive chip contract changed"
         }
-        Hooks.hookAllMethods(
+        methods(
             controller,
             "setChipView",
             object : HookCallback() {
@@ -264,7 +264,7 @@ class RightRecordingIndicator private constructor(runtime: HookRuntime) {
                 }
             },
         )
-        Hooks.hookAllMethods(
+        methods(
             controller,
             "updateAll",
             object : HookCallback() {
@@ -649,13 +649,18 @@ class RightRecordingIndicator private constructor(runtime: HookRuntime) {
     }
 
     companion object {
-        internal fun install(rt: HookRuntime, loader: ClassLoader?, previous: Any?): RightRecordingIndicator {
+        internal fun install(rt: HookRuntime, loader: ClassLoader?, previous: Any?): RightRecordingIndicator? {
             val bridge = RightRecordingIndicator(rt)
             try {
                 bridge.install(loader)
                 bridge.reconnect(previous)
             } catch (error: Throwable) {
+                if (error !is Exception && error !is LinkageError) throw error
                 bridge.fail(error)
+            }
+            if (bridge.failed) {
+                bridge.close()
+                return null
             }
             return bridge
         }

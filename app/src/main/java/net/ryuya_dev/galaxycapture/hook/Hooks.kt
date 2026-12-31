@@ -123,6 +123,25 @@ object Hooks {
         }
     }
 
+    /** 機能内の必須メソッドが一つでも欠けたら、その機能の登録だけを取り消す。 */
+    internal fun registerGroup(install: HookGroup.() -> Unit) {
+        registerHooks { register -> HookGroup(register).install() }
+    }
+
+    internal class HookGroup(private val register: (Executable, HookCallback) -> Unit) {
+        fun methods(type: Class<*>, name: String, callback: HookCallback) {
+            val targets = type.declaredMethods.filter { it.compatibleName() == name }
+            check(targets.isNotEmpty()) { "Method unavailable: ${type.name}.$name" }
+            targets.forEach { register(it, callback) }
+        }
+
+        fun constructors(type: Class<*>, callback: HookCallback) {
+            val targets = type.declaredConstructors
+            check(targets.isNotEmpty()) { "Constructor unavailable: ${type.name}" }
+            targets.forEach { register(it, callback) }
+        }
+    }
+
     @JvmStatic
     fun hookAllMethods(
         type: Class<*>,

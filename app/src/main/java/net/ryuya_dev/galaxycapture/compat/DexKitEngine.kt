@@ -1,6 +1,6 @@
 package net.ryuya_dev.galaxycapture.compat
 
-import net.ryuya_dev.galaxycapture.Android17Hooks
+import net.ryuya_dev.galaxycapture.HookCompatibility
 import java.io.File
 import java.lang.reflect.Modifier
 import java.security.MessageDigest
@@ -229,18 +229,14 @@ object DexKitEngine {
                     output[key] = candidates.singleOrNull()?.name
                 }
             }
-            if (
-                !exact &&
-                profile.getInt("sdk") == 37 &&
-                profile.getString("package") == "com.samsung.android.app.smartcapture"
-            ) {
-                recoverPickerBindings(bridge, output)
+            if (!exact && profile.getString("package") == "com.samsung.android.app.smartcapture") {
+                recoverPickerBindings(bridge, profile.getInt("sdk"), output)
             }
             output
         }
     }
 
-    private fun recoverPickerBindings(bridge: DexKitBridge, output: MutableMap<String, String?>) {
+    private fun recoverPickerBindings(bridge: DexKitBridge, sdk: Int, output: MutableMap<String, String?>) {
         // 無関係なメソッドを避け、純正ダイアログが生成して呼び出すビルダーに限定する。
         val controller = bridge.getClassData(
             "com.samsung.android.app.smartcapture.screenrecorder.ScreenRecorderController"
@@ -273,17 +269,27 @@ object DexKitEngine {
                         it.descriptor in writes && it.descriptor in popupReads
                 } ?: return
 
-        val reviewedBuilder = Android17Hooks.DIALOG_BUILDER
-        val classKey = "C:$reviewedBuilder"
+        bindPicker(sdk, output, owner, factory.name, storage.name)
+    }
+
+    /** 同じ SDK の選択画面が参照するキーだけを、既存の解決結果と矛盾しない場合にまとめて補完する。 */
+    internal fun bindPicker(
+        sdk: Int,
+        output: MutableMap<String, String?>,
+        owner: String,
+        factory: String,
+        storage: String,
+    ) {
+        val binding = HookCompatibility.samsungDialog(sdk) ?: return
         val proven = mapOf(
-            classKey to owner,
-            "M:$reviewedBuilder#${Android17Hooks.DIALOG_CREATE}()" to factory.name,
-            "F:$reviewedBuilder#b" to storage.name,
+            binding.classKey to owner,
+            binding.factoryKey to factory,
+            binding.storageKey to storage,
         )
         if (
             proven.keys.any { it !in output } ||
                 proven.any { (key, value) -> output[key]?.let { it != value } == true } ||
-                output.any { (key, value) -> key.startsWith("C:") && key != classKey && value == owner }
+                output.any { (key, value) -> key.startsWith("C:") && key != binding.classKey && value == owner }
         ) return
         output.putAll(proven)
     }

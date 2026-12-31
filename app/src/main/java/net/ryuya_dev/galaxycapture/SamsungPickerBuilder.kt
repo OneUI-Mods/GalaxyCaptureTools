@@ -9,7 +9,7 @@ import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
-/** The recording-target picker only depends on Samsung's dialog factory and its own fields. */
+/** 録画対象の選択に必要な純正ダイアログの生成処理とフィールドだけを照合する。 */
 internal class SamsungPickerBuilder private constructor(
     val context: Context,
     private val builder: Any,
@@ -27,6 +27,18 @@ internal class SamsungPickerBuilder private constructor(
     }
 
     companion object {
+        /** Android 16 のキーが未解決で、同じ APK に別名の登録が全て揃っている場合だけ補う。 */
+        internal fun resolvedBinding(
+            binding: HookCompatibility.SamsungDialog,
+            proven: (String) -> Boolean,
+        ): HookCompatibility.SamsungDialog {
+            if (binding.builderClass != Android16Hooks.DIALOG_BUILDER || proven(binding.classKey)) return binding
+            val alternate = requireNotNull(HookCompatibility.samsungDialog(37))
+            return if (proven(alternate.classKey) && proven(alternate.factoryKey) && proven(alternate.storageKey))
+                alternate
+            else binding
+        }
+
         fun bind(
             binding: HookCompatibility.SamsungDialog,
             loader: ClassLoader,
@@ -34,14 +46,15 @@ internal class SamsungPickerBuilder private constructor(
             context: Context,
             theme: Int,
         ): SamsungPickerBuilder {
-            val builderType =
+            val resolved = resolvedBinding(binding) { DexSymbols.hasBinding(loader, it) }
+            val (builderType, createMethod) =
                 try {
-                    DexSymbols.findClass(binding.builderClass, false, loader)
+                    DexSymbols.findClass(resolved.builderClass, false, loader) to resolved.createMethod
                 } catch (_: ClassNotFoundException) {
-                    // The host-wide profile may fail on symbols that the picker never calls.
-                    Class.forName(binding.builderClass, false, loader).also {
-                        check(it.classLoader === loader)
-                    }
+                    // 選択画面で使わないシンボルの不一致に備え、元の SDK の既知名だけを直接確認する。
+                    val original = Class.forName(binding.builderClass, false, loader)
+                    check(original.classLoader === loader)
+                    original to binding.createMethod
                 }
             val dialogType = Class.forName("androidx.appcompat.app.AlertDialog", false, loader)
             check(dialogType.isInstance(parent))
@@ -53,7 +66,7 @@ internal class SamsungPickerBuilder private constructor(
             val factory =
                 builderType.declaredMethods.singleOrNull {
                     Modifier.isPublic(it.modifiers) && returnsDialog(it)
-                } ?: DexSymbols.declaredMethod(builderType, binding.createMethod).also {
+                } ?: DexSymbols.declaredMethod(builderType, createMethod).also {
                     check(returnsDialog(it))
                     it.isAccessible = true
                 }
