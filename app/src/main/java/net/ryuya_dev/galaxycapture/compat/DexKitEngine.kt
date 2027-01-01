@@ -4,6 +4,7 @@ import net.ryuya_dev.galaxycapture.HookCompatibility
 import java.io.File
 import java.lang.reflect.Modifier
 import java.security.MessageDigest
+import org.json.JSONArray
 import org.json.JSONObject
 import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.result.ClassData
@@ -53,7 +54,7 @@ object DexKitEngine {
                 output["C:$original"] = found?.name
             }
             if (!exact) {
-                // 文字列のないクラスは、安定した名前と独立した二つ以上のメソッド契約を確認する。
+                // 未解決のクラスは、安定した名前とメソッド・フィールド合わせて二つ以上の契約を確認する。
                 repeat(3) {
                     fun mappedType(type: String): String =
                         if (type.endsWith("[]")) mappedType(type.removeSuffix("[]")) + "[]"
@@ -69,7 +70,7 @@ object DexKitEngine {
                             continue
                         val candidate = bridge.getClassData(name) ?: continue
                         val methods = seed.getJSONArray("methods")
-                        val contracts =
+                        val methodContracts =
                             (0 until methods.length()).count { index ->
                                 val old = methods.getJSONObject(index)
                                 val methodName = old.getString("name")
@@ -84,7 +85,11 @@ object DexKitEngine {
                                                 old.getBoolean("static")
                                     } == 1
                             }
-                        if (contracts >= 2) {
+                        val proven =
+                            hasFallbackContracts(methodContracts, seed.getJSONArray("fields"), ::mappedType) {
+                                candidate.fields.map { FallbackField(it.name, it.typeName, it.modifiers) }
+                            }
+                        if (proven) {
                             classes[name] = candidate
                             output["C:$name"] = candidate.name
                         }
@@ -234,6 +239,33 @@ object DexKitEngine {
             }
             output
         }
+    }
+
+    internal data class FallbackField(val name: String, val typeName: String, val modifiers: Int)
+
+    /** メソッドだけで確定できない場合は、名前・型・静的属性が一意に一致するフィールドも数える。 */
+    internal fun hasFallbackContracts(
+        methodContracts: Int,
+        fields: JSONArray,
+        mappedType: (String) -> String,
+        candidateFields: () -> List<FallbackField>,
+    ): Boolean {
+        if (methodContracts >= 2) return true
+        if (methodContracts + fields.length() < 2) return false
+        val candidates = candidateFields()
+        val fieldContracts =
+            (0 until fields.length()).count { index ->
+                val old = fields.getJSONObject(index)
+                val fieldName = old.getString("name")
+                if (!stableName(fieldName)) return@count false
+                val type = mappedType(old.getString("type"))
+                val isStatic = old.getBoolean("static")
+                candidates.count { actual ->
+                    actual.name == fieldName && actual.typeName == type &&
+                        Modifier.isStatic(actual.modifiers) == isStatic
+                } == 1
+            }
+        return methodContracts + fieldContracts >= 2
     }
 
     private fun recoverPickerBindings(bridge: DexKitBridge, sdk: Int, output: MutableMap<String, String?>) {
