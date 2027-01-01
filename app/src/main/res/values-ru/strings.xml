@@ -101,6 +101,8 @@
   <string name="samsung_capture_idle_trim_detail">Освобождает кэши GPU и графики вскоре после закрытия панели скриншота, сохраняя режим готовности.</string>
   <string name="secure_screenshot">Снимать защищённые скриншоты</string>
   <string name="secure_screenshot_detail">Разрешает скриншотам Samsung захватывать окна с защитой FLAG_SECURE. Для записи экрана есть отдельный переключатель. Защищённое видео может оставаться чёрным. Выключено по умолчанию.</string>
+  <string name="exclude_volume_bar_in_screenshot">Скрывать панель громкости на скриншотах</string>
+  <string name="exclude_volume_bar_in_screenshot_detail">На скриншотах Samsung не будут видны ползунки и панели громкости, в том числе из Sound Assistant. На запись экрана это не влияет.</string>
   <string name="secure_recording">Записывать защищённый экран</string>
   <string name="secure_recording_detail">Разрешает стандартному рекордеру Android (AOSP) и Galaxy записывать окна с FLAG_SECURE. Для скриншотов есть отдельный переключатель. Защищённое видео может оставаться чёрным. Применяется к следующей записи. Выключено по умолчанию.</string>
   <string name="recording_volume">Раздельно регулировать громкость записи</string>

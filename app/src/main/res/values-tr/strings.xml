@@ -101,6 +101,8 @@
   <string name="samsung_capture_idle_trim_detail">Hazırda beklemeyi korurken ekran görüntüsü araç çubuğu kapandıktan kısa süre sonra GPU ve grafik önbelleklerini serbest bırakır.</string>
   <string name="secure_screenshot">Kısıtlı ekran görüntülerini yakala</string>
   <string name="secure_screenshot_detail">Samsung ekran görüntülerinin FLAG_SECURE ile korunan pencereleri yakalamasına izin verir. Ekran kaydı için ayrı anahtar vardır. Korumalı video siyah kalabilir. Varsayılan olarak kapalıdır.</string>
+  <string name="exclude_volume_bar_in_screenshot">Ekran görüntülerinde ses düzeyi panelini gizle</string>
+  <string name="exclude_volume_bar_in_screenshot_detail">Samsung ile ekran görüntüsü alırken Sound Assistant dâhil olmak üzere ekranda görünen ses düzeyi çubuklarını ve panellerini görüntüye eklemez. Ekran kaydını etkilemez.</string>
   <string name="secure_recording">Kısıtlı ekran kayıtlarını yakala</string>
   <string name="secure_recording_detail">Standart Android (AOSP) ve Galaxy ekran kaydedicilerinin FLAG_SECURE pencerelerini kaydetmesine izin verir. Ekran görüntüleri için ayrı anahtar vardır. Korumalı video siyah kalabilir. Bir sonraki kayıtta uygulanır. Varsayılan olarak kapalıdır.</string>
   <string name="recording_volume">Kayıt ses düzeyini ayrı ayarla</string>

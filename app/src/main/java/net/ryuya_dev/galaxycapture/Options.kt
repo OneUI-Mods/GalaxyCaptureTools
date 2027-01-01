@@ -30,6 +30,7 @@ data class Options(
     val skipScreenshotToolbarAnalysis: Boolean = false,
     val hideGameScreenshotToolbar: Boolean = false,
     val samsungCaptureIdleTrim: Boolean = false,
+    val excludeVolumeBarInScreenshot: Boolean = false,
 ) {
 
     companion object {
@@ -54,6 +55,7 @@ data class Options(
                 100,
                 false,
                 false,
+                excludeVolumeBarInScreenshot = false,
             )
 
         @JvmStatic
@@ -99,10 +101,14 @@ data class Options(
                         CaptureSettings.SAMSUNG_CAPTURE_IDLE_TRIM.key,
                         CaptureSettings.SAMSUNG_CAPTURE_IDLE_TRIM.defaultValue,
                     ),
+                    b.getBoolean(
+                        CaptureSettings.EXCLUDE_VOLUME_BAR_IN_SCREENSHOT.key,
+                        CaptureSettings.EXCLUDE_VOLUME_BAR_IN_SCREENSHOT.defaultValue,
+                    ),
                 )
         }
     }
 
     override fun toString(): String =
-        "Options[enabled=$enabled, rotation=$rotation, samsungApp=$samsungApp, singleWindow=$singleWindow, appAudioOnly=$appAudioOnly, ignoreHalfTurns=$ignoreHalfTurns, hideDuplicateIndicator=$hideDuplicateIndicator, speakerMedia=$speakerMedia, excludeCaptureControls=$excludeCaptureControls, hideRecordingControls=$hideRecordingControls, countdown=$countdown, secureScreenshot=$secureScreenshot, secureRecording=$secureRecording, recordingVolume=$recordingVolume, mediaVolume=$mediaVolume, micVolume=$micVolume, recordingIconRight=$recordingIconRight, includeCallAudio=$includeCallAudio, samsungCaptureStandby=$samsungCaptureStandby, systemScreenshotStandby=$systemScreenshotStandby, skipScreenshotToolbarAnalysis=$skipScreenshotToolbarAnalysis, hideGameScreenshotToolbar=$hideGameScreenshotToolbar, samsungCaptureIdleTrim=$samsungCaptureIdleTrim]"
+        "Options[enabled=$enabled, rotation=$rotation, samsungApp=$samsungApp, singleWindow=$singleWindow, appAudioOnly=$appAudioOnly, ignoreHalfTurns=$ignoreHalfTurns, hideDuplicateIndicator=$hideDuplicateIndicator, speakerMedia=$speakerMedia, excludeCaptureControls=$excludeCaptureControls, hideRecordingControls=$hideRecordingControls, countdown=$countdown, secureScreenshot=$secureScreenshot, secureRecording=$secureRecording, recordingVolume=$recordingVolume, mediaVolume=$mediaVolume, micVolume=$micVolume, recordingIconRight=$recordingIconRight, includeCallAudio=$includeCallAudio, samsungCaptureStandby=$samsungCaptureStandby, systemScreenshotStandby=$systemScreenshotStandby, skipScreenshotToolbarAnalysis=$skipScreenshotToolbarAnalysis, hideGameScreenshotToolbar=$hideGameScreenshotToolbar, samsungCaptureIdleTrim=$samsungCaptureIdleTrim, excludeVolumeBarInScreenshot=$excludeVolumeBarInScreenshot]"
 }

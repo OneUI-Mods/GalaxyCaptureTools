@@ -13,7 +13,7 @@ import kotlin.jvm.JvmStatic
 import org.junit.Assert.*
 import org.junit.Test
 
-/* Navigation must preserve settings and hidden-page positions across Activity recreation. */
+/** 画面を再生成しても設定値と非表示ページのスクロール位置を保つことを確認する。 */
 open class SettingsNavigationTest {
     @Test
     open fun recorderScopesSeparateControlsWhileMasterStaysVisible() {
@@ -59,6 +59,7 @@ open class SettingsNavigationTest {
                         R.string.speaker_media,
                         R.string.recording_volume,
                         R.string.secure_screenshot,
+                        R.string.exclude_volume_bar_in_screenshot,
                         R.string.exclude_capture_controls,
                         R.string.hide_recording_controls,
                     )) assertTrue(

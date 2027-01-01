@@ -101,6 +101,8 @@
   <string name="samsung_capture_idle_trim_detail">Libera cachés de GPU y gráficos poco después de cerrarse la barra de capturas manteniendo activo el modo en espera.</string>
   <string name="secure_screenshot">Permitir capturas de pantalla restringidas</string>
   <string name="secure_screenshot_detail">Permite a las capturas de Samsung capturar ventanas protegidas con FLAG_SECURE. La grabación de pantalla tiene un interruptor independiente. El vídeo protegido puede seguir viéndose en negro. Desactivado por defecto.</string>
+  <string name="exclude_volume_bar_in_screenshot">Ocultar el panel de volumen en las capturas de pantalla</string>
+  <string name="exclude_volume_bar_in_screenshot_detail">Las barras y los paneles de volumen visibles, incluidos los de Sound Assistant, no aparecerán en las capturas de pantalla de Samsung. Esto no afecta a la grabación de pantalla.</string>
   <string name="secure_recording">Permitir grabaciones restringidas</string>
   <string name="secure_recording_detail">Permite a los grabadores estándar de Android (AOSP) y Galaxy grabar ventanas FLAG_SECURE. Las capturas tienen un interruptor independiente. El vídeo protegido puede seguir viéndose en negro. Se aplica a la próxima grabación. Desactivado por defecto.</string>
   <string name="recording_volume">Ajustar volumen de grabación por separado</string>

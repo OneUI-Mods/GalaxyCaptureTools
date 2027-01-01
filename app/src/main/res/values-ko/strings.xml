@@ -100,6 +100,8 @@
   <string name="samsung_capture_idle_trim_detail">대기 상태를 유지하면서 스크린샷 도구 모음이 닫힌 뒤 잠시 후 사용하지 않는 GPU 및 그래픽 캐시를 해제합니다.</string>
   <string name="secure_screenshot">스크린샷 제한 해제</string>
   <string name="secure_screenshot_detail">Samsung 스크린샷으로 FLAG_SECURE 창을 캡처합니다. 녹화 설정과 독립적입니다. 보호된 동영상은 검게 표시될 수 있습니다. 기본값은 꺼짐입니다.</string>
+  <string name="exclude_volume_bar_in_screenshot">스크린샷에서 음량 패널 제외</string>
+  <string name="exclude_volume_bar_in_screenshot_detail">삼성 스크린샷을 찍을 때 화면에 표시된 음량 조절 막대와 패널(Sound Assistant 포함)을 제외합니다. 화면 녹화에는 영향을 주지 않습니다.</string>
   <string name="secure_recording">녹화 제한 해제</string>
   <string name="secure_recording_detail">Android 기본(AOSP) 및 Galaxy 화면 녹화에서 FLAG_SECURE 창을 녹화합니다. 스크린샷 설정과 독립적입니다. 보호된 동영상은 검게 표시될 수 있습니다. 다음 녹화부터 적용됩니다. 기본값은 꺼짐입니다.</string>
   <string name="recording_volume">녹화 음량 개별 조절</string>

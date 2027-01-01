@@ -100,6 +100,8 @@
   <string name="samsung_capture_idle_trim_detail">Releases GPU and graphics caches shortly after the screenshot toolbar closes while keeping standby active.</string>
   <string name="secure_screenshot">Capture restricted screenshots</string>
   <string name="secure_screenshot_detail">Allow Samsung screenshots of windows protected with FLAG_SECURE. Screen recording has a separate switch. Protected video may remain black. Off by default.</string>
+  <string name="exclude_volume_bar_in_screenshot">Exclude volume panel from screenshots</string>
+  <string name="exclude_volume_bar_in_screenshot_detail">Keep visible volume bars and panels, including those from Sound Assistant, out of Samsung screenshots. Screen recordings are unaffected.</string>
   <string name="secure_recording">Capture restricted recordings</string>
   <string name="secure_recording_detail">Allow Android standard (AOSP) and Galaxy screen recorders to record FLAG_SECURE windows. Screenshots have a separate switch. Protected video may remain black. Applies to the next recording. Off by default.</string>
   <string name="recording_volume">Adjust recording volume separately</string>

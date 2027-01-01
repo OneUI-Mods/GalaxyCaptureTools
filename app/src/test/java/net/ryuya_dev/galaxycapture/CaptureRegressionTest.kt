@@ -6,6 +6,20 @@ import org.junit.Test
 
 class CaptureRegressionTest {
     @Test
+    fun volumeExclusionIsOptInAndLimitedToFullGalaxySettings() {
+        val toggle = CaptureSettings.EXCLUDE_VOLUME_BAR_IN_SCREENSHOT
+        assertEquals("exclude_volume_bar_in_screenshot", toggle.key)
+        assertFalse(toggle.defaultValue)
+        assertTrue(toggle in CaptureSettings.GALAXY!!)
+        assertEquals(1, CaptureSettings.all().count { it?.key == toggle.key })
+        assertFalse(toggle in CaptureSettings.OLDER_SCREENSHOT_TOGGLES)
+        assertFalse(Options.OFF.excludeVolumeBarInScreenshot)
+        assertEquals(Options.OFF, Options.from(null))
+        val active = Options.OFF.copy(excludeVolumeBarInScreenshot = true)
+        assertTrue(active.toString().contains("excludeVolumeBarInScreenshot=true"))
+    }
+
+    @Test
     fun customTargetNeverFallsBackWhenSettingsOrGuardChange() {
         val enabled = Options.OFF.copy(enabled = true, samsungApp = true, singleWindow = true)
         for (approved in listOf(false, true)) {

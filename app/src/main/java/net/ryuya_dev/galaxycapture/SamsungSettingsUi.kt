@@ -377,6 +377,7 @@ object SamsungSettingsUi {
                     ),
                     arrayOf<String?>(
                         "screenshots",
+                        CaptureSettings.EXCLUDE_VOLUME_BAR_IN_SCREENSHOT.key,
                         CaptureSettings.HIDE_GAME_SCREENSHOT_TOOLBAR.key,
                         CaptureSettings.SAMSUNG_CAPTURE_STANDBY.key,
                         CaptureSettings.SAMSUNG_CAPTURE_IDLE_TRIM.key,

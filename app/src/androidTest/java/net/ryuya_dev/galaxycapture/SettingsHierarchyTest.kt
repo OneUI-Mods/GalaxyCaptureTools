@@ -1,6 +1,7 @@
 package net.ryuya_dev.galaxycapture
 
 import android.content.Intent
+import android.os.Bundle
 import android.view.*
 import android.view.View
 import android.view.ViewGroup
@@ -12,6 +13,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 open class SettingsHierarchyTest {
+    @Test
+    fun volumeExclusionReadsItsOwnSettingAndDefaultsToOff() {
+        val config = Bundle().apply { putBoolean("secure_screenshot", true) }
+        assertFalse(Options.from(config)!!.excludeVolumeBarInScreenshot)
+        config.putBoolean("secure_screenshot", false)
+        config.putBoolean(CaptureSettings.EXCLUDE_VOLUME_BAR_IN_SCREENSHOT.key, true)
+        val options = requireNotNull(Options.from(config))
+        assertTrue(options.excludeVolumeBarInScreenshot)
+        assertFalse(options.secureScreenshot)
+    }
+
     @Test
     open fun masterVisiblyDisablesAllIndividualControlsAndRestoresTheirValues() {
         val context = InstrumentationRegistry.getInstrumentation().getTargetContext()
@@ -42,6 +54,7 @@ open class SettingsHierarchyTest {
                             R.string.hide_recording_controls,
                             R.string.secure_recording,
                             R.string.secure_screenshot,
+                            R.string.exclude_volume_bar_in_screenshot,
                             R.string.recording_volume,
                         )) {
                         val control =

@@ -100,6 +100,8 @@
   <string name="samsung_capture_idle_trim_detail">維持待命狀態的同時，於截圖工具列關閉片刻後釋放未使用的 GPU 與圖形快取。</string>
   <string name="secure_screenshot">解除截圖限制</string>
   <string name="secure_screenshot_detail">允許Samsung截圖擷取FLAG_SECURE保護的視窗。與錄影設定獨立。受保護的影片仍可能顯示為黑畫面。預設關閉。</string>
+  <string name="exclude_volume_bar_in_screenshot">截圖時隱藏音量面板</string>
+  <string name="exclude_volume_bar_in_screenshot_detail">使用三星的螢幕截圖功能時，截圖中不會顯示畫面上的音量列和音量面板（包括 Sound Assistant 的音量控制項）。此設定不會影響螢幕錄影。</string>
   <string name="secure_recording">解除錄影限制</string>
   <string name="secure_recording_detail">允許Android原生（AOSP）和Galaxy螢幕錄影擷取FLAG_SECURE視窗。與截圖設定獨立。受保護的影片仍可能顯示為黑畫面。下次錄影生效，預設關閉。</string>
   <string name="recording_volume">個別調整錄製音量</string>

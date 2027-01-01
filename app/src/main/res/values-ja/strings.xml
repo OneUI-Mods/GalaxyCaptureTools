@@ -100,6 +100,8 @@
   <string name="samsung_capture_idle_trim_detail">待機状態を保ったまま、スクショ操作UIが閉じて少し経つと不要なGPU・描画キャッシュを解放します。</string>
   <string name="secure_screenshot">スクショの制限を解除</string>
   <string name="secure_screenshot_detail">FLAG_SECUREで保護された画面をSamsungのスクショで撮影します。録画の設定とは独立しています。保護された動画などは黒くなる場合があります。初期設定はOFFです。</string>
+  <string name="exclude_volume_bar_in_screenshot">スクショに音量バーを映さない</string>
+  <string name="exclude_volume_bar_in_screenshot_detail">Samsungのスクリーンショットに、表示中の音量バーや音量パネル（Sound Assistantを含む）が映らないようにします。画面録画には影響しません。</string>
   <string name="secure_recording">録画の制限を解除</string>
   <string name="secure_recording_detail">Android標準（AOSP）・Galaxyの画面録画で、FLAG_SECUREの画面を録画します。スクショの設定とは独立しています。保護された動画などは黒くなる場合があります。次の録画から適用。初期設定はOFFです。</string>
   <string name="recording_volume">録画の音量を個別に調整</string>

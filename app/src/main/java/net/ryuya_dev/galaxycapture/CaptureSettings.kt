@@ -4,8 +4,14 @@ import kotlin.jvm.JvmField
 import kotlin.jvm.JvmRecord
 import kotlin.jvm.JvmStatic
 
-/* One catalog for module UI, Samsung settings, and the provider write allowlist. */
+/** モジュールと純正の設定画面、プロバイダーの読み書きで共有する設定一覧。 */
 object CaptureSettings {
+    val EXCLUDE_VOLUME_BAR_IN_SCREENSHOT = Toggle(
+        "exclude_volume_bar_in_screenshot",
+        R.string.exclude_volume_bar_in_screenshot,
+        R.string.exclude_volume_bar_in_screenshot_detail,
+        false,
+    )
     val HIDE_GAME_SCREENSHOT_TOOLBAR = Toggle(
         "hide_game_screenshot_toolbar",
         R.string.hide_game_screenshot_toolbar,
@@ -129,6 +135,7 @@ object CaptureSettings {
                 R.string.secure_screenshot_detail,
                 false,
             ),
+            EXCLUDE_VOLUME_BAR_IN_SCREENSHOT,
             HIDE_GAME_SCREENSHOT_TOOLBAR,
             SAMSUNG_CAPTURE_STANDBY,
             SAMSUNG_CAPTURE_IDLE_TRIM,

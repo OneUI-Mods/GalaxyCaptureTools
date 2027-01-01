@@ -101,6 +101,8 @@
   <string name="samsung_capture_idle_trim_detail">Melepaskan cache GPU dan grafis sesaat setelah bilah alat tangkapan layar ditutup sambil mempertahankan mode siaga.</string>
   <string name="secure_screenshot">Ambil tangkapan layar terbatas</string>
   <string name="secure_screenshot_detail">Mengizinkan tangkapan layar Samsung menangkap jendela yang dilindungi FLAG_SECURE. Perekaman layar memiliki sakelar terpisah. Video terlindungi mungkin tetap hitam. Nonaktif secara bawaan.</string>
+  <string name="exclude_volume_bar_in_screenshot">Sembunyikan panel volume dari tangkapan layar</string>
+  <string name="exclude_volume_bar_in_screenshot_detail">Bilah dan panel volume yang terlihat di layar, termasuk yang berasal dari Sound Assistant, tidak akan muncul dalam tangkapan layar Samsung. Pengaturan ini tidak memengaruhi perekaman layar.</string>
   <string name="secure_recording">Rekam layar terbatas</string>
   <string name="secure_recording_detail">Mengizinkan perekam layar standar Android (AOSP) dan Galaxy merekam jendela FLAG_SECURE. Tangkapan layar memiliki sakelar terpisah. Video terlindungi mungkin tetap hitam. Berlaku pada rekaman berikutnya. Nonaktif secara bawaan.</string>
   <string name="recording_volume">Atur volume perekaman secara terpisah</string>

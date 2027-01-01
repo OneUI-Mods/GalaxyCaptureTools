@@ -275,6 +275,7 @@ class MainActivity : AppCompatActivity() {
         addVolume(galaxyOptions, "mic_volume", R.string.mic_recording_volume)
         addHeading(galaxyOptions, R.string.section_screenshot)
         val screenshotOptions = listOf(
+            CaptureSettings.EXCLUDE_VOLUME_BAR_IN_SCREENSHOT,
             CaptureSettings.HIDE_GAME_SCREENSHOT_TOOLBAR,
             CaptureSettings.SAMSUNG_CAPTURE_STANDBY,
             CaptureSettings.SAMSUNG_CAPTURE_IDLE_TRIM,
