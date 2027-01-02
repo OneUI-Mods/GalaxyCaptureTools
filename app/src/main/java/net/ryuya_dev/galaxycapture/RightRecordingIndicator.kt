@@ -12,6 +12,7 @@ import android.view.View.OnAttachStateChangeListener
 import android.view.View.OnClickListener
 import android.view.View.OnLayoutChangeListener
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.ViewTreeObserver.OnPreDrawListener
 import android.widget.LinearLayout
 import dev.ryuya.xposedkit.snapshotPairs
@@ -447,7 +448,11 @@ class RightRecordingIndicator private constructor(runtime: HookRuntime) {
         @JvmField val layout: OnLayoutChangeListener
         @JvmField var attachment: OnAttachStateChangeListener? = null
         @JvmField val apply: Runnable = Runnable { this.apply() }
+        private val queueOnMain = Runnable { queue() }
         @JvmField val beforeDraw: OnPreDrawListener = OnPreDrawListener { this.beforeDraw() }
+        private var preDrawAttached = false
+        private var preDrawObserver: ViewTreeObserver? = null
+        @JvmField var nativeUpdatePending: Boolean = false
         @JvmField var moved: Boolean = false
         @JvmField var moving: Boolean = false
         @JvmField var fitRejected: Boolean = false
@@ -476,42 +481,88 @@ class RightRecordingIndicator private constructor(runtime: HookRuntime) {
                     or: Int,
                     ob: Int ->
                     if (r - l != or - ol || b - t != ob - ot) fitRejected = false
+                    val opts = rt.options
+                    if (shouldSkipLayoutQueue(moved, failed, opts) { chip.get()?.visibility == View.VISIBLE })
+                        return@OnLayoutChangeListener
                     queue()
                 }
         }
 
         fun observe() {
-            val bar = root.get()
-            if (bar == null) return
-            bar.addOnLayoutChangeListener(layout)
-            bar.getViewTreeObserver().addOnPreDrawListener(beforeDraw)
+            root.get()?.addOnLayoutChangeListener(layout)
+        }
+
+        private fun attachPreDraw() {
+            val observer = root.get()?.viewTreeObserver?.takeIf { it.isAlive } ?: return
+            if (preDrawAttached && preDrawObserver === observer) return
+            detachPreDraw()
+            observer.addOnPreDrawListener(beforeDraw)
+            preDrawObserver = observer
+            preDrawAttached = true
+        }
+
+        private fun detachPreDraw() {
+            if (!preDrawAttached) return
+            // 切り離し後は登録先を、接続時に監視先が統合された場合は現在の監視先を使う。
+            val observer = preDrawObserver?.takeIf { it.isAlive } ?: root.get()?.viewTreeObserver
+            preDrawObserver = null
+            preDrawAttached = false
+            observer?.takeIf { it.isAlive }?.removeOnPreDrawListener(beforeDraw)
         }
 
         fun queue() {
+            if (destroyed) return
+            // 純正の更新が別スレッドから届いた場合も、ビューの操作はメインに限定する。
+            if (Looper.myLooper() != main.looper) {
+                main.post(queueOnMain)
+                return
+            }
             main.removeCallbacks(apply)
-            if (!destroyed) {
-                pending = true
-                main.post(apply)
+            pending = true
+            attachPreDraw()
+            if (!main.post(apply)) {
+                pending = false
+                detachPreDraw()
             }
         }
 
         fun nativeUpdated() {
             // 純正のクリック処理と表示状態が確定した直後、初回描画の前に移す。
-            if (Looper.myLooper() == Looper.getMainLooper()) apply() else queue()
+            if (Looper.myLooper() == main.looper) {
+                if (pending) main.removeCallbacks(apply)
+                apply(fromNativeUpdate = true)
+            } else {
+                synchronized(this) {
+                    if (destroyed || nativeUpdatePending) return
+                    nativeUpdatePending = true
+                    queue()
+                }
+            }
         }
 
         fun beforeDraw(): Boolean {
-            if (destroyed || !pending) return true
+            if (destroyed || !pending) {
+                detachPreDraw()
+                return true
+            }
             val revision: Int = parentRevision
             main.removeCallbacks(apply)
             apply()
+            if (!pending) detachPreDraw()
             val bar = root.get()
             // 配置中に移動した場合は新しい親の計測を待ち、移動前の位置で描画しない。
             return parentRevision == revision || bar == null || !bar.isLayoutRequested()
         }
 
-        fun apply() {
+        fun apply(fromNativeUpdate: Boolean = false) {
             pending = false
+            detachPreDraw()
+            val evaluateNative = synchronized(this) {
+                val evaluate = fromNativeUpdate || nativeUpdatePending
+                if (nativeUpdatePending) main.removeCallbacks(queueOnMain)
+                nativeUpdatePending = false
+                evaluate
+            }
             if (moving || destroyed) return
             try {
                 val bar = root.get()
@@ -519,11 +570,12 @@ class RightRecordingIndicator private constructor(runtime: HookRuntime) {
                 val start = original.get()
                 val end = target.get()
                 val controller = owner.get()
+                val opts = rt.options
                 val on: Boolean =
                     !failed &&
-                        rt.options!!.enabled &&
+                        opts?.enabled == true &&
                         rt.guard.allowed() &&
-                        rt.options!!.recordingIconRight &&
+                        opts.recordingIconRight &&
                         !fitRejected
                 if (
                     !on ||
@@ -538,6 +590,7 @@ class RightRecordingIndicator private constructor(runtime: HookRuntime) {
                         (bar.getResources().getConfiguration().orientation !=
                             Configuration.ORIENTATION_PORTRAIT) ||
                         view.getRootView() !== end.getRootView() ||
+                        !shouldEvaluateSamsungRecording(moved, evaluateNative, view.visibility == View.VISIBLE) ||
                         !samsungRecording(controller)
                 ) {
                     restore()
@@ -633,13 +686,18 @@ class RightRecordingIndicator private constructor(runtime: HookRuntime) {
         }
 
         fun destroy() {
-            destroyed = true
+            synchronized(this) {
+                destroyed = true
+                nativeUpdatePending = false
+                main.removeCallbacks(queueOnMain)
+            }
+            pending = false
             main.removeCallbacks(apply)
+            detachPreDraw()
             val bar = root.get()
             if (bar != null) {
                 bar.removeOnLayoutChangeListener(layout)
-                val observer = bar.getViewTreeObserver()
-                if (observer.isAlive()) observer.removeOnPreDrawListener(beforeDraw)
+                bar.viewTreeObserver.takeIf { it.isAlive }?.removeOnPreDrawListener(beforeDraw)
             }
             val view = chip.get()
             if (view != null && attachment != null)
@@ -649,6 +707,17 @@ class RightRecordingIndicator private constructor(runtime: HookRuntime) {
     }
 
     companion object {
+        internal inline fun shouldSkipLayoutQueue(
+            moved: Boolean,
+            failed: Boolean,
+            options: Options?,
+            chipVisible: () -> Boolean,
+        ): Boolean =
+            !moved && (failed || options?.enabled != true || !options.recordingIconRight || !chipVisible())
+
+        internal fun shouldEvaluateSamsungRecording(moved: Boolean, evaluateNative: Boolean, chipVisible: Boolean) =
+            moved || evaluateNative || chipVisible
+
         internal fun install(rt: HookRuntime, loader: ClassLoader?, previous: Any?): RightRecordingIndicator? {
             val bridge = RightRecordingIndicator(rt)
             try {

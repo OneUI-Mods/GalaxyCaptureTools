@@ -3,20 +3,58 @@ package net.ryuya_dev.galaxycapture
 import android.graphics.Point
 import android.graphics.Rect
 import android.view.SurfaceControl
+import io.github.libxposed.api.XposedInterface
 import net.ryuya_dev.galaxycapture.hook.HookCallback
 import net.ryuya_dev.galaxycapture.hook.HookCallback.MethodHookParam
 import net.ryuya_dev.galaxycapture.hook.Hooks
 import net.ryuya_dev.galaxycapture.hook.Reflect
+import java.lang.reflect.Field
 import java.util.WeakHashMap
 import kotlin.concurrent.Volatile
 
-/* Only alters mirrors owned by the two supported screen recorders. */
+/** セッション内では出力条件の変化時だけ報告文を組み立てる。 */
+internal class RecordingReportTracker {
+    private var lastReportedRotation = Int.MIN_VALUE
+    private var lastReportedWindow = false
+    private var lastReportedWidth = -1
+    private var lastReportedHeight = -1
+    private var lastGeneration = 0L
+
+    fun shouldSend(rotation: Int, isWindow: Boolean, width: Int, height: Int, generation: Long = 0L): Boolean {
+        if (rotation == lastReportedRotation && isWindow == lastReportedWindow &&
+            width == lastReportedWidth && height == lastReportedHeight && generation == lastGeneration
+        ) return false
+        lastReportedRotation = rotation
+        lastReportedWindow = isWindow
+        lastReportedWidth = width
+        lastReportedHeight = height
+        lastGeneration = generation
+        return true
+    }
+}
+
+/** 対応する二つの録画アプリが所有するミラーだけを変更する。 */
 object FrameworkHooks {
     @kotlin.jvm.JvmField @Volatile var runtime: HookRuntime? = null
     private val sessions: MutableMap<Any?, FrameworkHooks.Session?> =
         WeakHashMap<Any?, FrameworkHooks.Session?>()
     private val display: ThreadLocal<Any?> = ThreadLocal<Any?>()
     private var containerClass: Class<*>? = null
+    private lateinit var contentRecorder: RecordingField
+    private lateinit var contentRecordingSession: RecordingField
+
+    private class RecordingField(private val owner: Class<*>, private val name: String) {
+        // 登録時に親クラスまで探索し、アクセス許可を設定した結果を保持する。
+        private val cached: Field? = runCatching { Reflect.field(owner, name) }.getOrNull()
+
+        fun read(target: Any): Any? =
+            if (cached != null && target.javaClass === owner) cached.get(target)
+            else Reflect.getObjectField(target, name)
+    }
+
+    private fun readContentRecorder(displayContent: Any): Any? = contentRecorder.read(displayContent)
+
+    private fun readContentRecordingSession(recorder: Any): Any? = contentRecordingSession.read(recorder)
 
     fun idleForHotReload() = sessions.isEmpty()
 
@@ -66,18 +104,43 @@ object FrameworkHooks {
             Reflect.findClass("com.android.server.wm.WindowContainer", loader)
         val dc = Reflect.findClass("com.android.server.wm.DisplayContent", loader)
         val cr = Reflect.findClass("com.android.server.wm.ContentRecorder", loader)
+        contentRecorder = RecordingField(dc, "mContentRecorder")
+        contentRecordingSession = RecordingField(cr, "mContentRecordingSession")
         Hooks.hookAllMethods(
             dc,
             "updateRecording",
             object : HookCallback() {
+                override fun intercept(chain: XposedInterface.Chain): Any? {
+                    val previous = FrameworkHooks.display.get()
+                    val rt = FrameworkHooks.runtime
+                    if (!FrameworkHooks.sessions.isEmpty()) return super.intercept(chain)
+                    val active = try {
+                        rt?.options?.enabled == true &&
+                            chain.thisObject?.let { FrameworkHooks.readContentRecorder(it) }
+                                ?.let { FrameworkHooks.readContentRecordingSession(it) } != null
+                    } catch (_: Throwable) {
+                        // 判定できない場合は従来のコールバックで例外を処理する。
+                        return super.intercept(chain)
+                    }
+                    if (active) return super.intercept(chain)
+                    if (previous == null) return chain.proceed()
+                    // 内側の純正処理から外側の録画対象を隠し、例外時も必ず戻す。
+                    FrameworkHooks.display.remove()
+                    try {
+                        return chain.proceed()
+                    } finally {
+                        FrameworkHooks.display.set(previous)
+                    }
+                }
+
                 override fun beforeHookedMethod(p: MethodHookParam) {
                     p.setObjectExtra("previous", FrameworkHooks.display.get())
                     FrameworkHooks.display.remove()
                     val rt = FrameworkHooks.runtime
                     if (rt == null) return
-                    val recorder = FrameworkHooks.field(p.thisObject, "mContentRecorder")
+                    val recorder = FrameworkHooks.readContentRecorder(p.thisObject!!)
                     if (recorder == null) return
-                    val nativeSession = FrameworkHooks.field(recorder, "mContentRecordingSession")
+                    val nativeSession = FrameworkHooks.readContentRecordingSession(recorder)
                     if (nativeSession == null || !FrameworkHooks.supported(recorder)) return
                     var old = FrameworkHooks.sessions.get(recorder)
                     if (old != null && old.recordingSession !== nativeSession) {
@@ -94,7 +157,7 @@ object FrameworkHooks {
                         val type: Int =
                             FrameworkHooks.call(nativeSession, "getContentToRecord") as Int
                         if (type != 0 && type != 1)
-                            return // Do not expand Samsung's partial-area/overlay recordings.
+                            return // Samsung の部分録画やオーバーレイ録画は拡大しない。
 
                         val options: Options? = if (old == null) rt.options else old.options
 
@@ -149,8 +212,7 @@ object FrameworkHooks {
                                 p.setResult(null)
                                 return
                             }
-                            // Record initial rotation from the chosen source display, before it can
-                            // resize.
+                            // 選択した録画元のサイズが変わる前に初期回転を記録する。
                             val source: Any? =
                                 if (task == null)
                                     FrameworkHooks.call(
@@ -236,7 +298,7 @@ object FrameworkHooks {
                             p.setResult(null)
                             FrameworkHooks.fail(recorder, error)
                         }
-                        val currentRecorder = FrameworkHooks.field(p.thisObject, "mContentRecorder")
+                        val currentRecorder = FrameworkHooks.readContentRecorder(p.thisObject!!)
                         val current = FrameworkHooks.sessions.get(currentRecorder)
                         if (
                             current != null &&
@@ -260,10 +322,16 @@ object FrameworkHooks {
             SurfaceControl::class.java,
             "mirrorSurface",
             object : HookCallback() {
+                override fun intercept(chain: XposedInterface.Chain): Any? {
+                    if (FrameworkHooks.display.get() == null || FrameworkHooks.sessions.isEmpty())
+                        return chain.proceed()
+                    return super.intercept(chain)
+                }
+
                 override fun beforeHookedMethod(p: MethodHookParam) {
                     val dc = FrameworkHooks.display.get()
                     if (dc == null || p.args!!.size == 0) return
-                    val recorder = FrameworkHooks.field(dc, "mContentRecorder")
+                    val recorder = FrameworkHooks.readContentRecorder(dc)
                     val s = FrameworkHooks.sessions.get(recorder)
                     if (s == null || s.activity == null) return
                     try {
@@ -289,6 +357,24 @@ object FrameworkHooks {
             cr,
             "updateMirroredSurface",
             object : HookCallback() {
+                override fun intercept(chain: XposedInterface.Chain): Any? {
+                    val thisObj = chain.thisObject
+                    val hasSession = !FrameworkHooks.sessions.isEmpty() && FrameworkHooks.sessions.containsKey(thisObj)
+                    if (!hasSession) {
+                        val opts = FrameworkHooks.runtime?.options
+                        if (opts == null || !opts.enabled || (!opts.rotation && !opts.ignoreHalfTurns) || thisObj == null)
+                            return chain.proceed()
+                        // 純正セッションがあれば、後処理での録画引き継ぎを残す。
+                        val nativeSession = try {
+                            FrameworkHooks.readContentRecordingSession(thisObj)
+                        } catch (_: Throwable) {
+                            return super.intercept(chain)
+                        }
+                        if (nativeSession == null) return chain.proceed()
+                    }
+                    return super.intercept(chain)
+                }
+
                 override fun beforeHookedMethod(p: MethodHookParam) {
                     val s = FrameworkHooks.sessions.get(p.thisObject)
                     if (s == null) return
@@ -329,7 +415,7 @@ object FrameworkHooks {
                     ) {
                         try {
                             val nativeSession =
-                                FrameworkHooks.field(p.thisObject, "mContentRecordingSession")
+                                FrameworkHooks.readContentRecordingSession(p.thisObject!!)
                             if (
                                 nativeSession == null ||
                                     FrameworkHooks.call(nativeSession, "getContentToRecord")
@@ -411,16 +497,11 @@ object FrameworkHooks {
                         if (s.activity != null)
                             FrameworkHooks.call(p!!.args!![0], "setAlpha", surface, 1f)
                         s.needsWindowLayout = false
-                        FrameworkHooks.runtime!!.report(
-                            ("Recording; rotation=" +
-                                (q * 90) +
-                                "; window=" +
-                                (s.activity != null) +
-                                "; output=" +
-                                output.x +
-                                "x" +
-                                output.y)
-                        )
+                        val rt = FrameworkHooks.runtime!!
+                        val isWindow = s.activity != null
+                        if (s.reports.shouldSend(q, isWindow, output.x, output.y, rt.reportGeneration)) {
+                            rt.report("Recording; rotation=${q * 90}; window=$isWindow; output=${output.x}x${output.y}")
+                        }
                     } catch (error: Throwable) {
                         FrameworkHooks.fail(p.thisObject, error)
                     }
@@ -437,7 +518,8 @@ object FrameworkHooks {
                         FrameworkHooks.runtime!!.guard.finish()
                         FrameworkHooks.runtime!!.report(
                             if (FrameworkHooks.runtime!!.guard.allowed()) "Ready; recording ended"
-                            else "Stopped by crash protection"
+                            else "Stopped by crash protection",
+                            force = true,
                         )
                     }
                 }
@@ -540,6 +622,7 @@ object FrameworkHooks {
         @kotlin.jvm.JvmField var window: Any?
         @kotlin.jvm.JvmField val mainWindow: Boolean
         @kotlin.jvm.JvmField var needsWindowLayout: Boolean = false
+        val reports = RecordingReportTracker()
 
         init {
             this.recordingSession = recordingSession

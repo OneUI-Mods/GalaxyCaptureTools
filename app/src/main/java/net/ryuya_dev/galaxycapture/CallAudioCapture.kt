@@ -3,6 +3,7 @@ package net.ryuya_dev.galaxycapture
 import android.content.AttributionSource
 import android.media.AudioAttributes
 import android.os.Binder
+import io.github.libxposed.api.XposedInterface
 import net.ryuya_dev.galaxycapture.compat.compatibleDeclaredMethod
 import net.ryuya_dev.galaxycapture.hook.HookCallback
 import net.ryuya_dev.galaxycapture.hook.HookCallback.MethodHookParam
@@ -13,9 +14,8 @@ import java.lang.reflect.Method
 import java.util.ArrayList
 import java.util.Arrays
 import kotlin.jvm.JvmStatic
-import kotlin.math.log
 
-/* Adds voice playback to a consented screen recording without granting a package permission. */
+/** 同意済みの画面録画に通話音声を含める。パッケージへの権限付与は行わない。 */
 object CallAudioCapture {
     @JvmStatic
     fun configure(
@@ -63,20 +63,25 @@ object CallAudioCapture {
             "callerHasPermission",
             String::class.java,
             object : HookCallback() {
-                override fun afterHookedMethod(p: MethodHookParam) {
-                    if (
-                        !p.hasThrowable() &&
+                override fun intercept(chain: XposedInterface.Chain): Any? {
+                    if (CallAudioPermissionScope.current() == null) return chain.proceed()
+                    val result = chain.proceed()
+                    try {
+                        if (
                             CallAudioPermissionScope.allows(
-                                p.thisObject,
+                                chain.thisObject,
                                 Binder.getCallingUid(),
-                                p!!.args!![0] as String?,
+                                chain.args.firstOrNull() as? String,
                             )
-                    )
-                        p.setResult(true)
+                        ) return true
+                    } catch (error: Throwable) {
+                        Hooks.log(error)
+                    }
+                    return result
                 }
             },
         )
-        // callerHasPermission is small and can otherwise be inlined into this caller.
+        // 短い callerHasPermission が呼び出し元へインライン化されるのを防ぐ。
         Hooks.deoptimize(registration)
         Reflect.findAndHookMethod(
             service,
@@ -102,7 +107,7 @@ object CallAudioCapture {
                                 CallAudioPermissionScope.Grant(p.thisObject, Binder.getCallingUid())
                             )
                     } catch (error: Throwable) {
-                        // An unknown contract leaves the original permission check in charge.
+                        // 未知の仕様では純正の権限判定を維持する。
                         rt.report("Call audio unavailable; native audio permission checks retained")
                         Hooks.log("GalaxyCapture call audio contract: " + error)
                     }
@@ -170,7 +175,7 @@ object CallAudioCapture {
                 )
             )
         }
-        // Reject unrelated policies before touching the projection service.
+        // 画面共有サービスへの問い合わせ前に対象外のポリシーを除く。
         if (!CallAudioPolicy.authorize(true, true, caller, true, changesFocus, mixes)) return false
         val binder =
             Reflect.callStaticMethod(

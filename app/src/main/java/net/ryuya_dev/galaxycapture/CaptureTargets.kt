@@ -20,7 +20,6 @@ import net.ryuya_dev.galaxycapture.hook.Hooks
 import net.ryuya_dev.galaxycapture.hook.Reflect
 import java.text.Collator
 import java.util.ArrayList
-import java.util.Arrays
 import java.util.Collections
 import java.util.Comparator
 import java.util.HashMap
@@ -33,18 +32,15 @@ import java.util.function.ToIntFunction
 import kotlin.concurrent.Volatile
 import kotlin.jvm.JvmRecord
 import kotlin.jvm.JvmStatic
-import kotlin.math.log
 
-/*
- * Privileged target catalog. Opaque choices expire, and are bound to the requesting recorder UID.
- */
+/** 録画対象を管理し、選択用の識別子を要求元の録画アプリの UID と有効期限に紐付ける。 */
 object CaptureTargets {
     private val catalogs: MutableMap<Int?, MutableMap<String?, CaptureTargets.Candidate?>?> =
         HashMap<Int?, MutableMap<String?, CaptureTargets.Candidate?>?>()
     @Volatile private var selected: CaptureTargets.Selection? = null
     private var loader: ClassLoader? = null
 
-    // The picker uses these opaque entries until its request expires.
+    // 選択画面が有効な識別子を利用できる間は退役しない。
     fun idleForHotReload(): Boolean {
         val now = SystemClock.elapsedRealtime()
         return selected?.let { it.expires <= now } != false &&
@@ -62,55 +58,55 @@ object CaptureTargets {
                         ResultReceiver::class.java,
                     )
                 if (receiver == null) return
+                // 送信元の情報は受信中に取得し、パッケージ照会と録画対象の操作は直列化する。
                 val uid = getSentFromUid()
-                val packages = context.getPackageManager().getPackagesForUid(uid)
-                if (
-                    packages == null ||
-                        (!Arrays.asList<String?>(*packages)
-                            .contains("com.samsung.android.app.smartcapture") &&
-                            !Arrays.asList<String?>(*packages).contains("com.android.systemui"))
-                ) {
-                    Hooks.log("GalaxyCapture target sender rejected; uid=" + uid)
-                    receiver.send(Activity.RESULT_CANCELED, Bundle.EMPTY)
-                    return
-                }
-                try {
-                    check(!(!rt.guard.allowed() || !rt.options!!.enabled)) {
-                        "Capture tools disabled"
-                    }
+                val posted = try {
                     val data = intent.getBundleExtra("data")
                     val operation = intent.getStringExtra("operation")
-                    val result: Bundle? =
-                        when (if (operation == null) "" else operation) {
-                            "list" ->
-                                CaptureTargets.catalog(
-                                    rt,
-                                    uid,
-                                    data != null && data.getBoolean("windows", false),
-                                )
-                            "activate" -> CaptureTargets.activate(rt, uid, data!!)
-                            "audio_uid" -> CaptureTargets.audioUid(uid)
-                            "health" -> Bundle.EMPTY
-                            else -> throw IllegalArgumentException("Unknown target operation")
-                        }
-                    receiver.send(Activity.RESULT_OK, result)
-                } catch (error: Throwable) {
-                    Hooks.log("GalaxyCapture target request failed: " + error)
+                    rt.worker.post { handleRequest(rt, receiver, uid, data, operation) }
+                } catch (error: RuntimeException) {
                     Hooks.log(error)
-                    val result = Bundle()
-                    result.putString("error", "Target unavailable")
-                    receiver.send(Activity.RESULT_CANCELED, result)
+                    false
                 }
+                if (!posted) receiver.send(Activity.RESULT_CANCELED, Bundle.EMPTY)
             }
         }
         rt.context.registerReceiver(
             registration,
             IntentFilter(TargetBridge.ACTION),
             "android.permission.MANAGE_MEDIA_PROJECTION",
-            rt.worker,
+            null,
             Context.RECEIVER_EXPORTED,
         )
         rt.ownReceiver(registration)
+    }
+
+    private fun handleRequest(rt: HookRuntime, receiver: ResultReceiver, uid: Int, data: Bundle?, operation: String?) {
+        try {
+            val packages = rt.context.packageManager.getPackagesForUid(uid)
+            if (packages == null ||
+                ("com.samsung.android.app.smartcapture" !in packages && "com.android.systemui" !in packages)
+            ) {
+                Hooks.log("GalaxyCapture target sender rejected; uid=" + uid)
+                receiver.send(Activity.RESULT_CANCELED, Bundle.EMPTY)
+                return
+            }
+            check(rt.guard.allowed() && rt.options?.enabled == true) { "Capture tools disabled" }
+            val result = when (operation) {
+                "list" -> catalog(rt, uid, data?.getBoolean("windows", false) == true)
+                "activate" -> activate(rt, uid, data)
+                "audio_uid" -> audioUid(uid)
+                "health" -> Bundle.EMPTY
+                else -> throw IllegalArgumentException("Unknown target operation")
+            }
+            receiver.send(Activity.RESULT_OK, result)
+        } catch (error: Throwable) {
+            Hooks.log("GalaxyCapture target request failed: " + error)
+            Hooks.log(error)
+            val result = Bundle()
+            result.putString("error", "Target unavailable")
+            receiver.send(Activity.RESULT_CANCELED, result)
+        }
     }
 
     @JvmStatic
@@ -145,10 +141,8 @@ object CaptureTargets {
         if (name == "com.android.server.wm.Task") tasks.add(node)
         if (name == "com.android.server.wm.WindowState" && CaptureTargets.allowedWindow(node))
             windows.add(node)
-        for (child in
-            ArrayList<Any?>(
-                FrameworkHooks.field(node, "mChildren") as MutableList<*>?
-            )) CaptureTargets.visit(child, tasks, windows, seen)
+        val children = FrameworkHooks.field(node, "mChildren") as? List<*> ?: return
+        for (index in 0 until children.size) CaptureTargets.visit(children[index], tasks, windows, seen)
     }
 
     @JvmStatic
@@ -163,7 +157,7 @@ object CaptureTargets {
         synchronized(FrameworkHooks.field(wm, "mGlobalLock")!!) {
             val recentTasks =
                 FrameworkHooks.field(FrameworkHooks.field(wm, "mAtmService"), "mRecentTasks")
-            // Native Recents filtering excludes home, unavailable tasks and other users.
+            // 純正の履歴フィルターでホーム、利用できないタスク、他ユーザーを除外する。
             recents =
                 ArrayList<RecentTaskInfo?>(
                     FrameworkHooks.call(
@@ -305,7 +299,7 @@ object CaptureTargets {
                     Collator.getInstance(),
                 )
         )
-        // Reopening/cancelling the picker must not invalidate the previously confirmed choice.
+        // 選択画面を開き直したりキャンセルしたりしても、前に確定した選択を残す。
         val retained =
             CaptureTargets.catalogs.computeIfAbsent(owner) { ignored: Int? ->
                 HashMap<String?, CaptureTargets.Candidate?>()

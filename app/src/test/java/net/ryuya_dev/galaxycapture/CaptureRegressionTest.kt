@@ -6,6 +6,103 @@ import org.junit.Test
 
 class CaptureRegressionTest {
     @Test
+    fun currentGrantFollowsNestedRegistrationAndRestoration() {
+        val outer = CallAudioPermissionScope.Grant(Any(), 10050)
+        val inner = CallAudioPermissionScope.Grant(Any(), 10051)
+        assertNull(CallAudioPermissionScope.current())
+        val previous = CallAudioPermissionScope.enter(outer)
+        try {
+            assertNull(previous)
+            assertSame(outer, CallAudioPermissionScope.current())
+            val saved = CallAudioPermissionScope.enter(null)
+            assertSame(outer, saved)
+            assertNull(CallAudioPermissionScope.current())
+            assertNull(CallAudioPermissionScope.enter(inner))
+            assertSame(inner, CallAudioPermissionScope.current())
+            CallAudioPermissionScope.restore(saved)
+            assertSame(outer, CallAudioPermissionScope.current())
+        } finally {
+            CallAudioPermissionScope.restore(previous)
+        }
+        assertNull(CallAudioPermissionScope.current())
+    }
+
+    @Test
+    fun reportsSuppressOnlyConsecutiveDuplicatesAndRetryMatchingFailures() {
+        val reports = ReportDeduplicator()
+        assertTrue(reports.shouldSend(null, force = false))
+        assertFalse(reports.shouldSend(null, force = false))
+        reports.resetIfMatches(null)
+        assertTrue(reports.shouldSend(null, force = false))
+        assertTrue(reports.shouldSend("Ready", force = false))
+        assertFalse(reports.shouldSend("Ready", force = false))
+        assertTrue(reports.shouldSend("Ready", force = true))
+        assertTrue(reports.shouldSend("Recording", force = false))
+        reports.resetIfMatches("Ready")
+        assertFalse(reports.shouldSend("Recording", force = false))
+        reports.resetIfMatches("Recording")
+        assertTrue(reports.shouldSend("Recording", force = false))
+        assertTrue(reports.shouldSend("Ready", force = false))
+    }
+
+    @Test
+    fun recordingReportChangesWithEachOutputPropertyAndNewSession() {
+        val tracker = RecordingReportTracker()
+        fun checkChange(rotation: Int, window: Boolean, width: Int, height: Int) {
+            assertTrue(tracker.shouldSend(rotation, window, width, height))
+            assertFalse(tracker.shouldSend(rotation, window, width, height))
+        }
+        checkChange(0, false, 1080, 1920)
+        checkChange(1, false, 1080, 1920)
+        checkChange(1, true, 1080, 1920)
+        checkChange(1, true, 720, 1920)
+        checkChange(1, true, 720, 1280)
+        assertTrue(RecordingReportTracker().shouldSend(1, true, 720, 1280))
+    }
+
+    @Test
+    fun unchangedRecordingCanReportAgainAfterFailureOrForcedStatus() {
+        val tracker = RecordingReportTracker()
+        val reports = ReportDeduplicator()
+        fun frame() = tracker.shouldSend(0, false, 1080, 1920, reports.generation) &&
+            reports.shouldSend("Recording", force = false)
+        assertTrue(frame())
+        assertFalse(frame())
+        reports.resetIfMatches("Recording")
+        assertTrue(frame())
+        assertFalse(frame())
+        assertTrue(reports.shouldSend("Ready", force = true))
+        assertTrue(frame())
+        assertFalse(frame())
+    }
+
+    @Test
+    fun layoutSkipsInactiveChipButKeepsRestoreAndVisibleFallback() {
+        val enabled = Options.OFF.copy(enabled = true, recordingIconRight = true)
+        fun skip(moved: Boolean, failed: Boolean, options: Options?) =
+            RightRecordingIndicator.shouldSkipLayoutQueue(moved, failed, options) {
+                error("Unexpected visibility lookup")
+            }
+        assertTrue(skip(false, true, enabled))
+        assertTrue(skip(false, false, null))
+        assertTrue(skip(false, false, enabled.copy(enabled = false)))
+        assertTrue(skip(false, false, enabled.copy(recordingIconRight = false)))
+        assertFalse(skip(true, true, null))
+        assertFalse(skip(true, false, enabled))
+        assertTrue(RightRecordingIndicator.shouldSkipLayoutQueue(false, false, enabled) { false })
+        assertFalse(RightRecordingIndicator.shouldSkipLayoutQueue(false, false, enabled) { true })
+    }
+
+    @Test
+    fun hiddenChipNeedsRecordingCheckOnlyAfterMoveOrNativeUpdate() {
+        assertFalse(RightRecordingIndicator.shouldEvaluateSamsungRecording(false, false, false))
+        assertTrue(RightRecordingIndicator.shouldEvaluateSamsungRecording(false, true, false))
+        assertTrue(RightRecordingIndicator.shouldEvaluateSamsungRecording(true, false, false))
+        assertTrue(RightRecordingIndicator.shouldEvaluateSamsungRecording(false, false, true))
+        assertTrue(RightRecordingIndicator.shouldEvaluateSamsungRecording(true, true, true))
+    }
+
+    @Test
     fun volumeExclusionIsOptInAndLimitedToFullGalaxySettings() {
         val toggle = CaptureSettings.EXCLUDE_VOLUME_BAR_IN_SCREENSHOT
         assertEquals("exclude_volume_bar_in_screenshot", toggle.key)

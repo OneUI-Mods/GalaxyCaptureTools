@@ -262,7 +262,7 @@ object AudioScope {
             rt,
             "audio_uid",
             null,
-            object : ResultReceiver(rt.worker) {
+            object : ResultReceiver(null) {
                 override fun onReceiveResult(code: Int, result: Bundle?) {
                     if (code == Activity.RESULT_OK && result != null) {
                         val value = result.getInt("uid", -1)

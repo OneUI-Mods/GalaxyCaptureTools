@@ -36,7 +36,7 @@ object TargetBridge {
             rt,
             "health",
             null,
-            object : ResultReceiver(rt.worker) {
+            object : ResultReceiver(null) {
                 override fun onReceiveResult(code: Int, result: Bundle?) {
                     ready[0] = code == Activity.RESULT_OK
                     latch.countDown()
