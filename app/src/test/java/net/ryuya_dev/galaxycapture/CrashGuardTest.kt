@@ -2,6 +2,11 @@ package net.ryuya_dev.galaxycapture
 
 import dev.ryuya.xposedkit.CrashGuardPolicy
 import java.io.File
+import java.util.concurrent.Delayed
+import java.util.concurrent.FutureTask
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -12,6 +17,28 @@ import org.junit.rules.TemporaryFolder
 
 class CrashGuardTest {
     @get:Rule val temporaryFolder = TemporaryFolder()
+
+    /** 実時間を待たず、取り消しと行き違いで届く処理も手動で実行できるようにする。 */
+    private class PendingCheck(val task: Runnable, val delayMs: Long) :
+        FutureTask<Unit>(task, Unit), ScheduledFuture<Unit> {
+        override fun getDelay(unit: TimeUnit) = unit.convert(delayMs, TimeUnit.MILLISECONDS)
+        override fun compareTo(other: Delayed) = delayMs.compareTo(other.getDelay(TimeUnit.MILLISECONDS))
+    }
+
+    private class ManualHealthyExecutor : ScheduledThreadPoolExecutor(1) {
+        lateinit var pending: PendingCheck
+
+        override fun schedule(command: Runnable, delay: Long, unit: TimeUnit): ScheduledFuture<*> =
+            PendingCheck(command, unit.toMillis(delay)).also { pending = it }
+
+        fun scheduleHealthy(
+            delayMs: Long = CrashGuardPolicy.DEFAULT_SYSTEM_HEALTHY_DELAY_MS,
+            isBootCompleted: () -> Boolean = { true },
+            onHealthy: () -> Unit,
+        ) {
+            CrashGuard.scheduleSystemServerHealthy(delayMs, { this }, isBootCompleted, onHealthy)
+        }
+    }
 
     private fun blockApp(file: File) {
         repeat(3) { attempt ->
@@ -76,6 +103,76 @@ class CrashGuardTest {
         blockSystemServer(file)
         CrashGuard.markSystemServerHealthy(1, "build", file = file)
         blockSystemServer(file)
+    }
+
+    @Test
+    fun systemServerClearsStrikesOnBootCompletionBeforeDeadline() {
+        val file = temporaryFolder.newFile()
+        blockSystemServer(file)
+        val executor = ManualHealthyExecutor()
+        var bootCompleted = false
+        try {
+            executor.scheduleHealthy(isBootCompleted = { bootCompleted }) {
+                CrashGuard.markSystemServerHealthy(1, "build", file = file)
+            }
+            assertEquals(15_000L, executor.pending.delayMs)
+            executor.pending.task.run()
+            assertFalse(CrashGuard.beginSystemServerAttempt(1, "build", nowMs = 1004L, file = file))
+
+            bootCompleted = true
+            assertEquals(5_000L, executor.pending.delayMs)
+            executor.pending.task.run()
+            assertTrue(executor.isShutdown)
+            blockSystemServer(file)
+        } finally {
+            CrashGuard.cancelPendingSystemServerHealthy()
+        }
+    }
+
+    @Test
+    fun cancellingSystemServerHealthyStopsThePendingPoll() {
+        val executor = ManualHealthyExecutor()
+        var bootCompleted = false
+        var healthy = false
+        try {
+            executor.scheduleHealthy(isBootCompleted = { bootCompleted }) { healthy = true }
+            executor.pending.task.run()
+            val poll = executor.pending
+            CrashGuard.cancelPendingSystemServerHealthy()
+            assertTrue(poll.isCancelled)
+            assertTrue(executor.isShutdown)
+
+            bootCompleted = true
+            poll.task.run()
+            assertFalse(healthy)
+        } finally {
+            CrashGuard.cancelPendingSystemServerHealthy()
+        }
+    }
+
+    @Test
+    fun reschedulingSystemServerHealthyKeepsOnlyTheNewDeadline() {
+        val previous = ManualHealthyExecutor()
+        val current = ManualHealthyExecutor()
+        val calls = mutableListOf<String>()
+        try {
+            previous.scheduleHealthy { calls.add("previous") }
+            current.scheduleHealthy(delayMs = 16_000L, isBootCompleted = { false }) { calls.add("current") }
+            assertTrue(previous.pending.isCancelled)
+            assertTrue(previous.isShutdown)
+            previous.pending.task.run()
+            assertTrue(calls.isEmpty())
+
+            assertEquals(15_000L, current.pending.delayMs)
+            current.pending.task.run()
+            assertTrue(calls.isEmpty())
+            assertEquals(1_000L, current.pending.delayMs)
+            current.pending.task.run()
+            assertEquals(listOf("current"), calls)
+            assertTrue(current.isShutdown)
+        } finally {
+            CrashGuard.cancelPendingSystemServerHealthy()
+        }
     }
 
     @Test

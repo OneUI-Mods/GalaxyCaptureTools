@@ -53,7 +53,7 @@ com.google.errorprone:error_prone_annotations:2.15.0
 com.google.flatbuffers:flatbuffers-java:23.5.26
 com.google.guava:listenablefuture:1.0
 dev.rikka.ndk.thirdparty:cxx:1.2.0
-dev.ryuya.xposedkit:xposed-runtime-kit:0.2.2
+dev.ryuya.xposedkit:xposed-runtime-kit:0.2.3
 io.github.libxposed:interface:102.0.0
 io.github.libxposed:service:102.0.0
 org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.8.22

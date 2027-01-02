@@ -4,13 +4,13 @@ import android.app.Application
 import android.content.Context
 import android.os.Build
 import dev.ryuya.xposedkit.AppCrashGuard
+import dev.ryuya.xposedkit.CancelHandle
 import dev.ryuya.xposedkit.CrashGuardPolicy
 import dev.ryuya.xposedkit.SystemServerCrashGuard
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
-import java.util.concurrent.TimeUnit
 
 /** フック登録時の起動失敗を記録する。録画・撮影中の保護は引き続き [HostGuard] が担当する。 */
 internal object CrashGuard {
@@ -29,6 +29,7 @@ internal object CrashGuard {
     private val systemGuard = SystemServerCrashGuard(DEFAULT_SYSTEM_PATH, LOG_TAG)
     private val appGuards = ConcurrentHashMap<String, AppCrashGuard>()
     private var healthyExecutor: ScheduledExecutorService? = null
+    private var healthyHandle: CancelHandle? = null
 
     fun appFileName(processName: String) =
         "galaxycapture_crash_guard_${HostGuard.sanitizeProcessName(processName)}.properties"
@@ -98,25 +99,59 @@ internal object CrashGuard {
         resetEpoch: Long,
         delayMs: Long = CrashGuardPolicy.DEFAULT_SYSTEM_HEALTHY_DELAY_MS,
     ) {
-        cancelPendingSystemServerHealthy()
-        val executor = Executors.newSingleThreadScheduledExecutor { task ->
-            Thread(task, "GalaxyCapture-healthy").apply { isDaemon = true }
-        }
-        healthyExecutor = executor
-        executor.schedule({
-            synchronized(this) {
-                // 退避や再予約と実行開始が重なっても、古い予約では状態を書き換えない。
-                if (healthyExecutor === executor) {
-                    healthyExecutor = null
-                    executor.shutdown()
-                    markSystemServerHealthy(resetEpoch = resetEpoch)
+        scheduleSystemServerHealthy(
+            delayMs = delayMs,
+            createExecutor = {
+                Executors.newSingleThreadScheduledExecutor { task ->
+                    Thread(task, "GalaxyCapture-healthy").apply { isDaemon = true }
                 }
-            }
-        }, delayMs, TimeUnit.MILLISECONDS)
+            },
+            isBootCompleted = CrashGuardPolicy::isSystemBootCompleted,
+            onHealthy = { markSystemServerHealthy(resetEpoch = resetEpoch) },
+        )
+    }
+
+    @Synchronized
+    internal fun scheduleSystemServerHealthy(
+        delayMs: Long,
+        createExecutor: () -> ScheduledExecutorService,
+        isBootCompleted: () -> Boolean,
+        onHealthy: () -> Unit,
+    ) {
+        cancelPendingSystemServerHealthy()
+        val executor = createExecutor()
+        healthyExecutor = executor
+        try {
+            healthyHandle = CrashGuardPolicy.scheduleSystemHealthy(
+                executor = executor,
+                onHealthy = Runnable {
+                    synchronized(this) {
+                        // 退避や再予約と実行開始が重なっても、古い予約では状態を書き換えない。
+                        if (healthyExecutor === executor) {
+                            healthyHandle = null
+                            healthyExecutor = null
+                            try {
+                                onHealthy()
+                            } finally {
+                                executor.shutdown()
+                            }
+                        }
+                    }
+                },
+                maxDelayMs = delayMs,
+                isBootCompleted = isBootCompleted,
+            )
+        } catch (error: Throwable) {
+            healthyExecutor = null
+            executor.shutdownNow()
+            throw error
+        }
     }
 
     @Synchronized
     fun cancelPendingSystemServerHealthy() {
+        healthyHandle?.cancel()
+        healthyHandle = null
         healthyExecutor?.shutdownNow()
         healthyExecutor = null
     }
